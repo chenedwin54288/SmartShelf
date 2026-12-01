@@ -1,0 +1,4 @@
+secrets.h
+*.pem
+*.crt
+*.key
