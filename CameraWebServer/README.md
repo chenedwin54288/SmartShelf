@@ -10,7 +10,7 @@ You’ll need a **Seeed Studio XIAO ESP32-S3 Sense**, its **Sense camera expansi
 2. Attach the included antenna to the XIAO. See the [Seeed hardware guide](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/#hardware-preparation) for connector locations and assembly photos.
 3. Connect the XIAO to your computer with the USB-C data cable.
 
-The camera uses the Sense expansion board’s connector. No jumper wires, microSD card, or scale hardware are required for this sketch. If you’re using the adjustable holder, the [3D-print package](../../../output/pdf/XIAO-camera-holder-print-package.zip) includes the printable parts and dimension sheet. Pass both rods through the plate and the two pairs of uprights at the same height, then position the camera on the plate with the lens unobstructed.
+The camera uses the Sense expansion board’s connector. No jumper wires, microSD card, or scale hardware are required for this sketch. If you’re using the adjustable holder, the [3D-print package](XIAO-camera-holder-print-package.zip) includes the printable parts and dimension sheet. Pass both rods through the plate and the two pairs of uprights at the same height, then position the camera on the plate with the lens unobstructed.
 
 ## Set up Arduino IDE
 
@@ -21,13 +21,13 @@ The camera uses the Sense expansion board’s connector. No jumper wires, microS
    ```
 
 2. In Boards Manager, install **esp32 by Espressif Systems**.
-3. In **Sketch → Include Library → Add .ZIP Library…**, select the bundled [Smart Grocery Cart Edge Impulse Arduino library](../../ei-iot-ai-driven-smart-grocery-cart-arduino-1.0.4-image-data%2C-image%2C-object-detection-%28images%29.zip). This provides `IoT_AI-driven_Smart_Grocery_Cart_inferencing.h`.
+3. In **Sketch → Include Library → Add .ZIP Library…**, select the bundled [Smart Grocery Cart Edge Impulse Arduino library](ei-iot-ai-driven-smart-grocery-cart-arduino-1.0.4-image-data%2C-image%2C-object-detection-%28images%29.zip). This provides `IoT_AI-driven_Smart_Grocery_Cart_inferencing.h`.
 4. Open [CameraWebServer.ino](CameraWebServer.ino) and keep `ei_memory.cpp` and `partitions.csv` in the same folder.
 5. Under **Tools**, select **XIAO_ESP32S3**, choose the board’s USB serial port, and set **PSRAM → OPI PSRAM**. If the USB Serial Monitor is blank after upload, check **USB CDC On Boot → Enabled** where that option is available.
 
 ## Create your own `secrets.h`
 
-**Before compiling, create `project/grocery/CameraWebServer/secrets.h` beside `CameraWebServer.ino`.** The filename is `secrets.h`, with a final `s`. Replace the placeholders with your own 2.4 GHz Wi-Fi network name and password.
+**Before compiling, copy [secrets.example.h](secrets.example.h) to `secrets.h` beside `CameraWebServer.ino`.** The filename is `secrets.h`, with a final `s`. Replace the placeholders with your own 2.4 GHz Wi-Fi network name and password.
 
 ```cpp
 #pragma once
