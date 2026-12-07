@@ -6,6 +6,11 @@ Parameters:
     Type: String
     Description: AWS IoT Data-ATS endpoint hostname in this region
     AllowedPattern: '[A-Za-z0-9.-]+'
+  DashboardPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 24
+    Description: Password for the shared viewer login
 Resources:
   Inventory:
     Type: AWS::DynamoDB::Table
@@ -98,7 +103,42 @@ Resources:
             FilterCriteria:
               Filters:
                 - Pattern: '{"dynamodb":{"Keys":{"record":{"S":["current"]}}}}'
+  DashboardApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+  Dashboard:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: dashboard.handler
+      Runtime: python3.12
+      Timeout: 10
+      Environment:
+        Variables:
+          INVENTORY_TABLE: !Ref Inventory
+          DASHBOARD_PASSWORD: !Ref DashboardPassword
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt Inventory.Arn
+      Events:
+        Page:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DashboardApi
+            Path: /
+            Method: GET
+        Rows:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DashboardApi
+            Path: /rows
+            Method: GET
 Outputs:
+  DashboardUrl:
+    Value: !Sub https://${DashboardApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/
   RowPolicyName:
     Value: !Ref RowDevicePolicy
   AlertsTopicArn:
