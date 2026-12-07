@@ -1,6 +1,7 @@
 name: SmartShelf row inventory
 version: 1
 steps:
+  - wait-serial: "SmartShelf row starting (Wokwi)"
   - wait-serial: "AWS sync disabled or unavailable"
   - set-control: {part-id: scale, name: load, value: 0}
   - delay: 300ms

@@ -254,6 +254,11 @@ void persistInventory(uint32_t now) {
 
 void setup() {
   Serial.begin(115200);
+#if defined(SMARTSHELF_SIMULATION)
+  Serial.println("SmartShelf row starting (Wokwi)");
+#else
+  Serial.println("SmartShelf row starting");
+#endif
   inventoryStoreReady = inventoryStore.begin("shelf-stock");
   if (!inventoryStoreReady) Serial.println("Inventory storage unavailable");
   RowState stored;

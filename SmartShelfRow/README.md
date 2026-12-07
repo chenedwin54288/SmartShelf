@@ -49,10 +49,12 @@ The [SmartShelf circuit](diagram.json) adapts the [reference ESP32 and HX711 pro
 From this directory, build the firmware with simulated camera observations and AWS sync disabled.
 
 ```sh
-arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3:CDCOnBoot=cdc --build-property "compiler.cpp.extra_flags=-DSMARTSHELF_BENCH=1 -DSMARTSHELF_SIMULATION=1" --output-dir build .
+arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default --build-property "compiler.cpp.extra_flags=-DSMARTSHELF_BENCH=1 -DSMARTSHELF_SIMULATION=1" --output-dir build .
 ```
 
 Open this directory in VS Code and select **Wokwi: Start Simulator**. Enter load in kilograms in the HX711 control. Tare at **0 kg**, use **0.2 kg** for `c 200`, and use **0.4 kg** for two items. Follow the bench steps above with the virtual buttons and Serial Monitor.
+
+After rebuilding, stop and restart the simulation to load the new image. The first SmartShelf message is `SmartShelf row starting (Wokwi)`. The XIAO simulator uses Hardware CDC and JTAG. With Espressif core 4.0.0, `CDCOnBoot=default` enables the sketch console on that interface.
 
 With an authenticated Wokwi CLI, run the [automated scenario](row-scenario.yaml).
 
