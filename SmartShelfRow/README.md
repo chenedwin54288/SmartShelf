@@ -20,3 +20,9 @@ Use momentary, normally open buttons. The sketch enables the internal pull-ups. 
 2. Place a known reference mass, for example 200 g, and send `c 200`.
 3. Remove the mass and check that the readings are close to zero. Move the reference mass between the two positions and check both readings for agreement.
 4. Press each button. Confirm one Serial message per press. Restart the board with an empty platform and verify that the saved calibration still gives a near-zero reading.
+
+## Exercise the workflow before model integration
+
+Set `SMARTSHELF_BENCH` to `1` in the sketch for a bench build. Change the simulated camera result with `vision Apple`, `vision Apple|Apple`, `vision empty`, or `vision unavailable`. Then use physical weights and buttons as normal. The default build treats camera observations as unavailable until the model is integrated.
+
+Bench thresholds start at 2 g stability, 5 g movement or empty tolerance, a 20 g minimum unit mass, and a 15% tolerance around expected stock weight. Tune them with the installed scale and actual products.

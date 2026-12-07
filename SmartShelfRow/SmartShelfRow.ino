@@ -5,6 +5,17 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "RowController.h"
+
+#ifndef SMARTSHELF_BENCH
+#define SMARTSHELF_BENCH 0
+#endif
+
+RowController row;
+#if SMARTSHELF_BENCH
+Observation benchObservation;
+#endif
+
 // XIAO ESP32-S3 Sense header pins. These are separate from the camera bus.
 constexpr uint8_t HX711_DATA = 1;    // D0
 constexpr uint8_t HX711_CLOCK = 2;   // D1
@@ -75,6 +86,38 @@ void startCalibration(CalibrationStep step) {
 }
 
 void handleCommand(const char *command) {
+#if SMARTSHELF_BENCH
+  if (strncmp(command, "vision ", 7) == 0) {
+    Observation next;
+    const char *input = command + 7;
+    if (strcmp(input, "unavailable") != 0) {
+      next.available = true;
+      // Pipe separators also allow product labels with spaces.
+      while (*input && strcmp(input, "empty") != 0) {
+        const size_t length = strcspn(input, "|");
+        if (next.count == OBSERVATION_LIMIT || !length || length >= PRODUCT_LABEL_SIZE) {
+          Serial.println("Use vision empty, vision unavailable, or vision label|label");
+          return;
+        }
+        char *label = next.labels[next.count++];
+        memcpy(label, input, length);
+        if (!validProductLabel(label)) {
+          Serial.println("Invalid product label");
+          return;
+        }
+        input += length;
+        if (*input == '|') ++input;
+      }
+    }
+    benchObservation = next;
+    Serial.println("Bench observation updated");
+    return;
+  }
+#endif
+  if (row.assigned()) {
+    Serial.println("Reset the row before calibrating");
+    return;
+  }
   if (calibrationStep != CalibrationStep::Idle) {
     Serial.println("Calibration is collecting samples");
     return;
@@ -158,10 +201,12 @@ void pollScale(uint32_t now) {
     collectCalibrationSample(raw);
     return;
   }
+  const float grams = calibrated() ? (raw - calibration.offset) / calibration.countsPerGram : 0;
+  if (calibrated()) row.sampleWeight(grams, now);
   if (now - lastWeightReport < 1000) return;
   lastWeightReport = now;
   if (calibrated()) {
-    Serial.printf("Weight %.2f g\n", (raw - calibration.offset) / calibration.countsPerGram);
+    Serial.printf("Weight %.2f g\n", grams);
   } else {
     Serial.println("Scale uncalibrated. Enter t with the platform empty.");
   }
@@ -178,13 +223,43 @@ void setup() {
   }
 }
 
+Observation captureObservation() {
+#if SMARTSHELF_BENCH
+  return benchObservation;
+#else
+  return {};
+#endif
+}
+
+void printFeedback(Feedback feedback) {
+  switch (feedback) {
+    case Feedback::Registered: Serial.println("Product registered"); break;
+    case Feedback::RegistrationFailed: Serial.println("Place one supported item and try Register again"); break;
+    case Feedback::ResetFirst: Serial.println("Reset the row before registering a new item"); break;
+    case Feedback::ScaleUnavailable: Serial.println("Calibrate the scale and check that it is reporting weight"); break;
+    case Feedback::Cleared: Serial.println("Row reset"); break;
+    case Feedback::None: break;
+  }
+}
+
 void loop() {
   const uint32_t now = millis();
   const bool reset = resetButton.pressed(now);
   const bool registerItem = registerButton.pressed(now);
-  if (reset) Serial.println("Reset pressed");
-  else if (registerItem) Serial.println("Register pressed");
+  const uint32_t previousRevision = row.state().revision;
+  if (reset) row.reset();
+  else if (registerItem && calibrationStep == CalibrationStep::Idle) row.registerItem(now);
   pollScale(now);
   pollSerial();
+  if (const uint32_t token = row.requestCapture(now)) {
+    row.finishCapture(token, captureObservation(), millis());
+  }
+  printFeedback(row.takeFeedback());
+  const RowState &state = row.state();
+  if (state.revision != previousRevision) {
+    Serial.printf("Product %s | Count %u | Alert %s\n",
+                  row.assigned() ? state.product : "unassigned",
+                  static_cast<unsigned>(state.count), alertName(state.alert));
+  }
   delay(1);
 }
