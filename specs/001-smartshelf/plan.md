@@ -12,7 +12,7 @@
 - Give each device a dedicated AWS IoT thing, certificate and row ID (`row-1`, `row-2`, or `row-3`). Use `smartshelf/<row_id>/events` and `smartshelf/<row_id>/ack`, and scope each device’s permissions to its own client ID and topics.
 - Publish full row snapshots with `schema_version`, `row_id`, `revision`, `product`, `count`, and `alert`. Increment the revision for confirmed changes, alert transitions, registration, and Reset. A Reset snapshot carries a null product, zero count, and no alert.
 - Use an AWS IoT rule and Lambda to conditionally apply newer revisions in DynamoDB and record accepted changes. Acknowledge the accepted or already superseded revision after the database operation. Snapshot retries are safe. Keep the latest pending snapshot on the device until AWS acknowledges that revision or a newer one. When several changes happen offline, AWS receives the latest state and the cloud history may omit intermediate offline changes.
-- Add SNS delivery for newly entered alert and low-stock conditions. Add a read-only `GET /rows` API that reads DynamoDB and returns the current three row snapshots with the cloud update time. Use it for the dashboard.
+- Add SNS delivery when a row enters wrong-product or low-stock status. Serve the read-only `GET /rows` API and dashboard on the same HTTPS endpoint with a shared viewer login. Report the time AWS last accepted a new snapshot for each row.
 
 ## Model handoff
 

@@ -66,6 +66,7 @@ constexpr char INVENTORY_KEY[] = "row-v1";
 bool inventoryStoreReady = false;
 uint32_t savedRevision = 0;
 uint32_t lastSaveAttempt = 0;
+bool saveFailed = false;
 Button registerButton(REGISTER_PIN);
 Button resetButton(RESET_PIN);
 Calibration calibration;
@@ -99,7 +100,8 @@ void handleCommand(const char *command) {
     if (strcmp(input, "unavailable") != 0) {
       next.available = true;
       // Pipe separators also allow product labels with spaces.
-      while (*input && strcmp(input, "empty") != 0) {
+      if (strcmp(input, "empty") == 0) input += strlen(input);
+      while (*input) {
         const size_t length = strcspn(input, "|");
         if (next.count == OBSERVATION_LIMIT || !length || length >= PRODUCT_LABEL_SIZE) {
           Serial.println("Use vision empty, vision unavailable, or vision label|label");
@@ -112,7 +114,13 @@ void handleCommand(const char *command) {
           return;
         }
         input += length;
-        if (*input == '|') ++input;
+        if (*input == '|') {
+          ++input;
+          if (*input == '\0') {
+            Serial.println("Provide a label after each separator");
+            return;
+          }
+        }
       }
     }
     benchObservation = next;
@@ -182,7 +190,9 @@ void collectCalibrationSample(int32_t raw) {
     return;
   }
   const float mean = static_cast<float>(sampleSum) / sampleCount;
-  const Calibration next{pendingOffset, (mean - pendingOffset) / referenceGrams};
+  Calibration next;
+  next.offset = pendingOffset;
+  next.countsPerGram = (mean - pendingOffset) / referenceGrams;
   if (!std::isfinite(next.countsPerGram) || fabsf(next.countsPerGram) < 0.001f) {
     Serial.println("Calibration failed: measured change too small");
     return;
@@ -229,14 +239,16 @@ bool validSavedState(const RowState &state) {
 
 void persistInventory(uint32_t now) {
   const RowState &state = row.state();
-  if (state.revision == savedRevision || now - lastSaveAttempt < 250) return;
+  if (state.revision == savedRevision || (saveFailed && now - lastSaveAttempt < 250)) return;
   lastSaveAttempt = now;
   if (!inventoryStoreReady ||
       inventoryStore.putBytes(INVENTORY_KEY, &state, sizeof(state)) != sizeof(state)) {
+    saveFailed = true;
     Serial.println("Could not save row inventory");
     return;
   }
   savedRevision = state.revision;
+  saveFailed = false;
   offerSnapshot(state);
 }
 
