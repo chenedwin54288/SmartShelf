@@ -1,0 +1,101 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net">
+  <diagram id="row-workflow" name="Row state machine">
+    <mxGraphModel grid="1" page="1" pageWidth="1280" pageHeight="1040">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="SmartShelf row state machine" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=28;fontStyle=1;fontColor=#153457;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="70" y="32" width="1040" height="42" />
+        </mxCell>
+        <mxCell id="subtitle" value="Use the same workflow for each of the three rows." style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=15;fontColor=#52637a;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="70" y="76" width="1040" height="28" />
+        </mxCell>
+        <mxCell id="reset" value="&lt;b&gt;Reset from any state&lt;/b&gt;&lt;br&gt;Cancel the active check. Clear assignment, stock, and alert. Sync the cleared row to AWS." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;verticalAlign=middle;fillColor=#f4efff;strokeColor=#8d75bb;fontColor=#3d2b60;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="80" y="145" width="285" height="92" />
+        </mxCell>
+        <mxCell id="unassigned" value="&lt;b&gt;Unassigned&lt;/b&gt;&lt;br&gt;Confirmed stock is zero." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;verticalAlign=middle;fillColor=#eaf2ff;strokeColor=#7293c4;fontColor=#153457;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="465" y="145" width="250" height="70" />
+        </mxCell>
+        <mxCell id="register" value="&lt;b&gt;Verify registration&lt;/b&gt;&lt;br&gt;Settle the weight and check for one supported item." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;verticalAlign=middle;fillColor=#eef6f3;strokeColor=#669384;fontColor=#203d37;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="465" y="290" width="250" height="80" />
+        </mxCell>
+        <mxCell id="monitor" value="&lt;b&gt;Monitor assigned row&lt;/b&gt;&lt;br&gt;Keep the assignment even at zero stock." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;verticalAlign=middle;fillColor=#eaf2ff;strokeColor=#7293c4;fontColor=#153457;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="465" y="460" width="250" height="76" />
+        </mxCell>
+        <mxCell id="check" value="&lt;b&gt;Verify stock&lt;/b&gt;&lt;br&gt;Settle, capture, then compare weight and detections." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;verticalAlign=middle;fillColor=#eef6f3;strokeColor=#669384;fontColor=#203d37;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="465" y="625" width="250" height="80" />
+        </mxCell>
+        <mxCell id="decision" value="What did the check find?" style="rhombus;whiteSpace=wrap;html=1;fontSize=13;fillColor=#ffffff;strokeColor=#7293c4;fontColor=#153457;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="505" y="765" width="170" height="100" />
+        </mxCell>
+        <mxCell id="misplaced" value="&lt;b&gt;Misplaced product&lt;/b&gt;&lt;br&gt;Show an alert and keep the last confirmed stock." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;verticalAlign=middle;fillColor=#fff0e6;strokeColor=#bb784a;fontColor=#623b20;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="80" y="780" width="270" height="72" />
+        </mxCell>
+        <mxCell id="review" value="&lt;b&gt;Review required&lt;/b&gt;&lt;br&gt;Show an alert and keep the last confirmed stock." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;verticalAlign=middle;fillColor=#fff0e6;strokeColor=#bb784a;fontColor=#623b20;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="845" y="780" width="270" height="72" />
+        </mxCell>
+        <mxCell id="commit" value="&lt;b&gt;Confirm inventory&lt;/b&gt;&lt;br&gt;Record 0–2 units, clear any alert, and sync changes." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;verticalAlign=middle;fillColor=#eaf2ff;strokeColor=#7293c4;fontColor=#153457;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="465" y="925" width="250" height="72" />
+        </mxCell>
+        <mxCell id="note" value="If the load moves during a check, discard that observation and settle again." style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=13;fontColor=#52637a;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="785" y="314" width="330" height="60" />
+        </mxCell>
+        <mxCell id="e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=1;exitY=0.4;entryX=0;entryY=0.5;" edge="1" parent="1" source="reset" target="unassigned">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="e2" value="Register pressed" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="unassigned" target="register">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="e3" value="Registration failed" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0;exitY=0.5;entryX=0;entryY=0.8;" edge="1" parent="1" source="register" target="unassigned">
+          <mxGeometry as="geometry" relative="1">
+            <Array as="points">
+              <mxPoint x="392" y="330" />
+              <mxPoint x="392" y="201" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e4" value="One item confirmed&lt;br&gt;Save label and unit weight" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="register" target="monitor">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="e5" value="Weight changed or 30 seconds elapsed" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="monitor" target="check">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="e6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="check" target="decision">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="e7" value="Different product" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="decision" target="misplaced">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="e8" value="Still unclear after retry" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="decision" target="review">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="e9" value="Weight and vision agree" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="decision" target="commit">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="e10" value="Weight change&lt;br&gt;or 30 seconds" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0.5;exitY=0;entryX=0;entryY=0.4;" edge="1" parent="1" source="misplaced" target="check">
+          <mxGeometry as="geometry" relative="1">
+            <Array as="points">
+              <mxPoint x="215" y="657" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e11" value="Weight change&lt;br&gt;or 30 seconds" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0.5;exitY=0;entryX=1;entryY=0.4;" edge="1" parent="1" source="review" target="check">
+          <mxGeometry as="geometry" relative="1">
+            <Array as="points">
+              <mxPoint x="980" y="657" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e12" value="Resume monitoring" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=1;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="commit" target="monitor">
+          <mxGeometry as="geometry" relative="1">
+            <Array as="points">
+              <mxPoint x="1165" y="961" />
+              <mxPoint x="1165" y="498" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
