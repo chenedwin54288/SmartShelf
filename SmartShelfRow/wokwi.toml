@@ -1,0 +1,4 @@
+[wokwi]
+version = 1
+firmware = "build/SmartShelfRow.ino.merged.bin"
+elf = "build/SmartShelfRow.ino.elf"

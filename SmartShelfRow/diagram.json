@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-xiao-esp32-s3", "id": "xiao", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-hx711", "id": "scale", "top": -50, "left": 165, "attrs": { "type": "5kg" } },
+    { "type": "wokwi-pushbutton", "id": "register", "top": 85, "left": -160, "attrs": { "color": "green", "label": "Register" } },
+    { "type": "wokwi-pushbutton", "id": "reset", "top": 175, "left": -160, "attrs": { "color": "red", "label": "Reset" } }
+  ],
+  "connections": [
+    [ "scale:DT", "xiao:D0", "green", [] ],
+    [ "scale:SCK", "xiao:D1", "blue", [] ],
+    [ "scale:VCC", "xiao:5V", "red", [] ],
+    [ "scale:GND", "xiao:GND", "black", [] ],
+    [ "register:1.l", "xiao:D3", "green", [] ],
+    [ "register:2.l", "xiao:GND", "black", [] ],
+    [ "reset:1.l", "xiao:D4", "orange", [] ],
+    [ "reset:2.l", "xiao:GND", "black", [] ]
+  ]
+}

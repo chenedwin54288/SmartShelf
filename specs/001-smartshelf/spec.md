@@ -2,7 +2,7 @@
 
 ## Goal
 
-Track stock on a shelf with three independent rows. Each row has two product positions, one weight platform, one XIAO ESP32-S3 Sense with a camera, and separate Register and Reset buttons. A row can hold up to two units of its assigned product. A shared AWS database stores the current state of all rows.
+Track stock on a shelf with three independent rows. Each row has two product positions, one weight platform with a 10 kg load cell and an HX711 amplifier, one XIAO ESP32-S3 Sense with a camera, and separate Register and Reset buttons. A row can hold up to two units of its assigned product. A shared AWS database stores the current state of all rows.
 
 ## Requirements
 

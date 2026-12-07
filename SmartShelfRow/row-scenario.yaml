@@ -1,0 +1,36 @@
+name: SmartShelf row inventory
+version: 1
+steps:
+  - wait-serial: "AWS sync disabled or unavailable"
+  - set-control: {part-id: scale, name: load, value: 0}
+  - delay: 300ms
+  - set-control: {part-id: reset, name: pressed, value: 1}
+  - wait-serial: "Product unassigned | Count 0 | Alert none"
+  - set-control: {part-id: reset, name: pressed, value: 0}
+  - write-serial: "t\n"
+  - wait-serial: "Tare sampled"
+  - set-control: {part-id: scale, name: load, value: 0.2}
+  - delay: 300ms
+  - write-serial: "c 200\n"
+  - wait-serial: "Calibration saved"
+  - write-serial: "vision Apple\n"
+  - wait-serial: "Bench observation updated"
+  - delay: 600ms
+  - set-control: {part-id: register, name: pressed, value: 1}
+  - wait-serial: "Product Apple | Count 1 | Alert none"
+  - set-control: {part-id: register, name: pressed, value: 0}
+  - write-serial: "vision Apple|Apple\n"
+  - wait-serial: "Bench observation updated"
+  - set-control: {part-id: scale, name: load, value: 0.4}
+  - wait-serial: "Product Apple | Count 2 | Alert none"
+  - write-serial: "vision Apple\n"
+  - wait-serial: "Bench observation updated"
+  - set-control: {part-id: scale, name: load, value: 0.2}
+  - wait-serial: "Product Apple | Count 1 | Alert none"
+  - write-serial: "vision Orange\n"
+  - wait-serial: "Bench observation updated"
+  - wait-serial: "Product Apple | Count 1 | Alert misplaced"
+  - write-serial: "vision empty\n"
+  - wait-serial: "Bench observation updated"
+  - set-control: {part-id: scale, name: load, value: 0}
+  - wait-serial: "Product Apple | Count 0 | Alert none"

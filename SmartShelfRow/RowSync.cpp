@@ -1,6 +1,6 @@
 #include "RowSync.h"
 
-#if __has_include("secrets.h")
+#if !defined(SMARTSHELF_SIMULATION) && __has_include("secrets.h")
 #include <Arduino.h>
 #include <PubSubClient.h>
 #include <WiFi.h>

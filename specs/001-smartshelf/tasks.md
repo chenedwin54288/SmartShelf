@@ -10,6 +10,7 @@ Complete each group in order. Keep each commit independently verifiable. Work th
 | Device and AWS check pending | `feat(firmware): persist row state and publish revisions` | R6, R7 | Add NVS snapshots and MQTT revisions, reconnect, and acknowledgements. Restart while offline and verify that an old acknowledgement cannot clear a newer pending snapshot. |
 | Fixture verified | `feat(aws): store row snapshots and notify on inventory events` | R6–R8 | Add IoT routing, Lambda, DynamoDB, row policies, and SNS. Replay duplicate and pre-Reset updates and verify row isolation and notification behavior. |
 | Fixture verified | `feat(web): display current shelf inventory` | R8 | Add the read-only API and dashboard. Populate three rows with fixture events and verify each row’s assignment, stock, alert, and last sync time. |
+| Simulator run pending | `test(firmware): add Wokwi inventory walkthrough` | R1–R6 | Run the XIAO and HX711 scenario with both buttons and serial observation fixtures. Verify stock moves through 0, 1, 2, 1, and 0, including an equal-weight wrong-product alert. |
 | [ ] | `feat(firmware): integrate supplied Edge Impulse model` | R2–R5 | Connect the supplied model to the observation interface. Test both positions and all three products on one physical row, including a same-weight swap and repeated captures. |
 | [ ] | `docs(smartshelf): record three-row commissioning` | R1–R8 | Record provisioning, hardware setup, and field results. Run the acceptance scenarios across all three physical rows, including an offline reset and independent restart. |
 
@@ -17,4 +18,5 @@ Complete each group in order. Keep each commit independently verifiable. Work th
 
 - The C++ host tests passed for row transitions. Firmware sources also passed syntax checks against stub Arduino interfaces in normal, bench, and MQTT configurations.
 - Python fixtures passed for AWS replay, row isolation, notifications, dashboard authorization, and dashboard snapshots. The SAM YAML parses and the dashboard JavaScript passed its syntax check.
-- Pending checks require a XIAO board build and physical bench, a deployed AWS stack, and the project owner’s model export for real camera observations.
+- The normal firmware and Wokwi bench firmware compiled for XIAO ESP32-S3 using Espressif Arduino core 4.0.0. The Wokwi circuit pins match the firmware and the scenario configuration passed static validation.
+- Pending checks require an authenticated Wokwi run, a physical bench with the 10 kg load cell, a deployed AWS stack, and the project owner’s model export for real camera observations.
