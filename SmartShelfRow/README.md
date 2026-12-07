@@ -26,3 +26,9 @@ Use momentary, normally open buttons. The sketch enables the internal pull-ups. 
 Set `SMARTSHELF_BENCH` to `1` in the sketch for a bench build. Change the simulated camera result with `vision Apple`, `vision Apple|Apple`, `vision empty`, or `vision unavailable`. Then use physical weights and buttons as normal. The default build treats camera observations as unavailable until the model is integrated.
 
 Bench thresholds start at 2 g stability, 5 g movement or empty tolerance, a 20 g minimum unit mass, and a 15% tolerance around expected stock weight. Tune them with the installed scale and actual products.
+
+## Enable AWS sync
+
+Install **PubSubClient** and create `secrets.h` locally from `secrets.example.h`. Set `ROW_ID` to the board’s IoT thing name, using `row-1`, `row-2`, or `row-3`. Enter the AWS IoT data endpoint hostname and this board’s certificate and private key. The sketch builds without the credentials file for local bench work.
+
+The device saves each new snapshot before publishing. It retries the newest saved snapshot until AWS replies on the row’s acknowledgement topic. After restart it resends the saved snapshot so a lost acknowledgement is safe.

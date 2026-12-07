@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "RowController.h"
+#include "RowSync.h"
 
 #ifndef SMARTSHELF_BENCH
 #define SMARTSHELF_BENCH 0
@@ -60,6 +61,11 @@ enum class CalibrationStep : uint8_t { Idle, Tare, Reference };
 
 HX711 scale;
 Preferences calibrationStore;
+Preferences inventoryStore;
+constexpr char INVENTORY_KEY[] = "row-v1";
+bool inventoryStoreReady = false;
+uint32_t savedRevision = 0;
+uint32_t lastSaveAttempt = 0;
 Button registerButton(REGISTER_PIN);
 Button resetButton(RESET_PIN);
 Calibration calibration;
@@ -212,8 +218,41 @@ void pollScale(uint32_t now) {
   }
 }
 
+bool validSavedState(const RowState &state) {
+  if (state.revision == 0 || state.count > ROW_CAPACITY ||
+      state.alert > Alert::ReviewRequired) return false;
+  if (!state.product[0]) {
+    return state.count == 0 && state.unitGrams == 0 && state.alert == Alert::None;
+  }
+  return validProductLabel(state.product) && std::isfinite(state.unitGrams) && state.unitGrams > 0;
+}
+
+void persistInventory(uint32_t now) {
+  const RowState &state = row.state();
+  if (state.revision == savedRevision || now - lastSaveAttempt < 250) return;
+  lastSaveAttempt = now;
+  if (!inventoryStoreReady ||
+      inventoryStore.putBytes(INVENTORY_KEY, &state, sizeof(state)) != sizeof(state)) {
+    Serial.println("Could not save row inventory");
+    return;
+  }
+  savedRevision = state.revision;
+  offerSnapshot(state);
+}
+
 void setup() {
   Serial.begin(115200);
+  inventoryStoreReady = inventoryStore.begin("shelf-stock");
+  if (!inventoryStoreReady) Serial.println("Inventory storage unavailable");
+  RowState stored;
+  if (inventoryStoreReady && inventoryStore.getBytesLength(INVENTORY_KEY) == sizeof(stored) &&
+      inventoryStore.getBytes(INVENTORY_KEY, &stored, sizeof(stored)) == sizeof(stored) &&
+      validSavedState(stored)) {
+    row.restore(stored);
+    savedRevision = stored.revision;
+  }
+  if (!startRowSync()) Serial.println("AWS sync disabled or unavailable");
+  if (savedRevision) offerSnapshot(row.state());
   scale.begin(HX711_DATA, HX711_CLOCK);
   registerButton.begin();
   resetButton.begin();
@@ -261,5 +300,6 @@ void loop() {
                   row.assigned() ? state.product : "unassigned",
                   static_cast<unsigned>(state.count), alertName(state.alert));
   }
+  persistInventory(now);
   delay(1);
 }
