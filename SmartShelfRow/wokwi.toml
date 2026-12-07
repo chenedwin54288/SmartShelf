@@ -2,3 +2,4 @@
 version = 1
 firmware = "build/SmartShelfRow.ino.merged.bin"
 elf = "build/SmartShelfRow.ino.elf"
+rfc2217ServerPort = 4000

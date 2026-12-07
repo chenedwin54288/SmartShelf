@@ -56,6 +56,8 @@ Open this directory in VS Code and select **Wokwi: Start Simulator**. Enter load
 
 After rebuilding, stop and restart the simulation to load the new image. The first SmartShelf message is `SmartShelf row starting (Wokwi)`. The XIAO simulator uses Hardware CDC and JTAG. With Espressif core 4.0.0, `CDCOnBoot=default` enables the sketch console on that interface.
 
+To use the VS Code Serial Monitor extension’s input box, start the simulator and open **Serial Monitor**. Select **TCP**, enter host `localhost` and port `4000`, select **LF** as the line ending, and click **Start Monitoring**. Type commands in the message box and press **Enter**. Keep the Wokwi simulator tab visible. [Wokwi serial forwarding](https://docs.wokwi.com/vscode/project-config#serial-port-forwarding)
+
 With an authenticated Wokwi CLI, run the [automated scenario](row-scenario.yaml).
 
 ```sh
