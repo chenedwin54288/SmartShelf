@@ -17,6 +17,7 @@ Complete each group in order. Keep each commit independently verifiable. Work th
 ## Verification so far
 
 - The C++ host tests passed for row transitions. Firmware sources also passed syntax checks against stub Arduino interfaces in normal, bench, and MQTT configurations.
-- Python fixtures passed for AWS replay, row isolation, notifications, dashboard authorization, and dashboard snapshots. The SAM YAML parses and the dashboard JavaScript passed its syntax check.
-- The normal firmware and Wokwi bench firmware compiled for XIAO ESP32-S3 using Espressif Arduino core 4.0.0. The Wokwi circuit pins match the firmware and the scenario configuration passed static validation.
+- Python fixtures passed for AWS replay, row isolation, notifications, dashboard authorization, and dashboard snapshots. The dashboard JavaScript passed its syntax check.
+- The AWS template passed `sam validate --lint` for Stockholm (`eu-north-1`). `sam build` produced all three Lambda packages. The local SAM transform produced the expected IoT rule, Lambda invoke permission, DynamoDB stream mapping, and HTTP API.
+- The normal firmware and Wokwi bench firmware compiled for XIAO ESP32-S3 using Espressif Arduino core 4.0.0. The Wokwi circuit pins match the firmware, and the startup log confirmed simulated HX711 readings. The full scenario has passed static validation.
 - Pending checks require an authenticated Wokwi run, a physical bench with the 10 kg load cell, a deployed AWS stack, and the project owner’s model export for real camera observations.
