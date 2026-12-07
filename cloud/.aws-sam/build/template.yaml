@@ -1,0 +1,182 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: SmartShelf row inventory
+Parameters:
+  IoTDataEndpoint:
+    Type: String
+    Description: AWS IoT Data-ATS endpoint hostname in this region
+    AllowedPattern: '[A-Za-z0-9.-]+'
+  DashboardPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 24
+    Description: Password for the shared viewer login
+Resources:
+  Inventory:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeName: row_id
+        AttributeType: S
+      - AttributeName: record
+        AttributeType: S
+      KeySchema:
+      - AttributeName: row_id
+        KeyType: HASH
+      - AttributeName: record
+        KeyType: RANGE
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+  Alerts:
+    Type: AWS::SNS::Topic
+  RowDevicePolicy:
+    Type: AWS::IoT::Policy
+    Properties:
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Action: iot:Connect
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:client/${!iot:Connection.Thing.ThingName}
+          Condition:
+            Bool:
+              iot:Connection.Thing.IsAttached: 'true'
+        - Effect: Allow
+          Action: iot:Publish
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/events
+        - Effect: Allow
+          Action: iot:Subscribe
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/smartshelf/${!iot:Connection.Thing.ThingName}/ack
+        - Effect: Allow
+          Action: iot:Receive
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/ack
+  Ingest:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: Ingest
+      Handler: inventory.ingest
+      Runtime: python3.12
+      Timeout: 15
+      Environment:
+        Variables:
+          INVENTORY_TABLE:
+            Ref: Inventory
+          IOT_ENDPOINT:
+            Ref: IoTDataEndpoint
+      Policies:
+      - Statement:
+        - Effect: Allow
+          Action:
+          - dynamodb:GetItem
+          - dynamodb:PutItem
+          Resource:
+            Fn::GetAtt:
+            - Inventory
+            - Arn
+        - Effect: Allow
+          Action: iot:Publish
+          Resource:
+          - Fn::Sub: arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-1/ack
+          - Fn::Sub: arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-2/ack
+          - Fn::Sub: arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-3/ack
+      Events:
+        Snapshot:
+          Type: IoTRule
+          Properties:
+            AwsIotSqlVersion: '2016-03-23'
+            Sql: SELECT schema_version, row_id, revision, product, count, alert, topic(2)
+              AS source_row FROM 'smartshelf/+/events'
+    Metadata:
+      SamResourceId: Ingest
+  Notify:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: Notify
+      Handler: inventory.notify
+      Runtime: python3.12
+      Timeout: 15
+      Environment:
+        Variables:
+          ALERTS_TOPIC:
+            Ref: Alerts
+      Policies:
+      - SNSPublishMessagePolicy:
+          TopicName:
+            Fn::GetAtt:
+            - Alerts
+            - TopicName
+      Events:
+        CommittedSnapshot:
+          Type: DynamoDB
+          Properties:
+            Stream:
+              Fn::GetAtt:
+              - Inventory
+              - StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 1
+            MaximumRetryAttempts: 3
+            FilterCriteria:
+              Filters:
+              - Pattern: '{"dynamodb":{"Keys":{"record":{"S":["current"]}}}}'
+    Metadata:
+      SamResourceId: Notify
+  DashboardApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+  Dashboard:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: Dashboard
+      Handler: dashboard.handler
+      Runtime: python3.12
+      Timeout: 10
+      Environment:
+        Variables:
+          INVENTORY_TABLE:
+            Ref: Inventory
+          DASHBOARD_PASSWORD:
+            Ref: DashboardPassword
+      Policies:
+      - Statement:
+        - Effect: Allow
+          Action: dynamodb:GetItem
+          Resource:
+            Fn::GetAtt:
+            - Inventory
+            - Arn
+      Events:
+        Page:
+          Type: HttpApi
+          Properties:
+            ApiId:
+              Ref: DashboardApi
+            Path: /
+            Method: GET
+        Rows:
+          Type: HttpApi
+          Properties:
+            ApiId:
+              Ref: DashboardApi
+            Path: /rows
+            Method: GET
+    Metadata:
+      SamResourceId: Dashboard
+Outputs:
+  DashboardUrl:
+    Value:
+      Fn::Sub: https://${DashboardApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/
+  RowPolicyName:
+    Value:
+      Ref: RowDevicePolicy
+  AlertsTopicArn:
+    Value:
+      Ref: Alerts

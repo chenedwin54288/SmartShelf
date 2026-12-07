@@ -1,71 +1,81 @@
 # SmartShelf row firmware
 
-Open `SmartShelfRow.ino` in Arduino IDE. Select **XIAO_ESP32S3** from the Espressif ESP32 boards package, enable **USB CDC On Boot**, and install **HX711 Arduino Library** by Bogdan Necula. Open Serial Monitor at 115200 baud with a newline line ending.
+Each row uses a XIAO ESP32-S3 Sense, an HX711 amplifier with a 10 kg load cell, and two buttons. Start by testing one physical row in bench mode. The buttons and scale use real hardware, and you supply camera observations through Arduino Serial Monitor.
 
-## Wiring
+## 1. Install the Arduino tools
 
-| Connection | XIAO ESP32-S3 Sense pin |
+1. Install Arduino IDE. In **File → Preferences → Additional Boards Manager URLs**, add `https://espressif.github.io/arduino-esp32/package_esp32_index.json`. [Espressif installation guide](https://docs.espressif.com/projects/arduino-esp32/en/latest/installing.html)
+2. In **Boards Manager**, install **esp32 by Espressif Systems**. SmartShelf was built with version **4.0.0**.
+3. In **Library Manager**, install **HX711 Arduino Library** by Bogdan Necula. Install **PubSubClient** if you plan to enable AWS sync or already have a local `secrets.h`.
+
+## 2. Wire one row
+
+Unplug USB while wiring. Use two momentary, normally open buttons. Each button connects its input to GND when pressed. The sketch enables the internal pull-ups. For a four-leg button, use two contacts that are electrically separate when released.
+
+| Connect | XIAO ESP32-S3 Sense |
 | --- | --- |
-| HX711 DOUT | D0 / GPIO1 |
-| HX711 SCK | D1 / GPIO2 |
-| Register button to GND | D3 / GPIO4 |
-| Reset button to GND | D4 / GPIO5 |
-| HX711 power and ground | 3V3 and GND, using a 3.3 V compatible module |
+| HX711 DT or DOUT | **D0 / GPIO1** |
+| HX711 SCK or CLK | **D1 / GPIO2** |
+| Register button | **D3 / GPIO4** and **GND** |
+| Reset button | **D4 / GPIO5** and **GND** |
+| HX711 GND | **GND** |
+| HX711 VCC | **3V3**, with a 3.3 V-compatible HX711 module |
 
-Use momentary, normally open buttons. The sketch enables the internal pull-ups. Connect the **10 kg load cell** to the HX711 excitation and signal inputs according to its wiring diagram. The 10 kg rating applies to the total load, including the platform. Verify that the HX711 digital output is safe for 3.3 V GPIO. The selected header pins are separate from the Sense camera bus. [Seeed pin map](https://wiki.seeedstudio.com/xiao_esp32s3_pin_multiplexing/)
+Connect the load cell to the HX711 excitation and signal terminals using the load cell’s wiring diagram. The board’s GPIO uses 3.3 V logic. The load cell’s 10 kg rating includes the platform and everything placed on it. [Seeed XIAO pin map](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/)
 
-## Calibrate an empty row
+## 3. Upload and calibrate
 
-1. Leave the entire platform empty and still. Send `t` and wait for the tare confirmation.
-2. Place a known reference mass, for example 200 g, and send `c 200`.
-3. Remove the mass and check that the readings are close to zero. Move the reference mass between the two positions and check both readings for agreement.
-4. Press each button. Confirm one Serial message per press. Restart the board with an empty platform and verify that the saved calibration still gives a near-zero reading.
+1. Open [SmartShelfRow.ino](SmartShelfRow.ino). For this test, set the sketch’s `SMARTSHELF_BENCH` value to `1`. This enables the `vision` commands.
+2. Plug the board in with a USB data cable. In **Tools**, select **XIAO_ESP32S3**, choose its serial port, set **USB Mode** to **Hardware CDC and JTAG**, and set **USB CDC On Boot** to **Enabled**. Click **Upload**.
+3. Open Arduino **Serial Monitor** at **115200 baud**. Select **New Line** as the line ending. If the row already has a product assignment from an earlier test, press **Reset** before calibrating.
+4. With the platform empty and still, send `t`. Wait for `Tare sampled`.
+5. Put a known reference mass on the platform and send its weight in grams. For a **200 g** reference, send `c 200`. Wait for `Calibration saved`.
+6. Try the reference mass at both product positions and compare the readings. Remove it and check for a reading near **0 g**. Calibration is saved across restarts and inventory resets.
 
-## Exercise the workflow before model integration
+## 4. Test Register and Reset
 
-Set `SMARTSHELF_BENCH` to `1` in the sketch for a bench build. Change the simulated camera result with `vision Apple`, `vision Apple|Apple`, `vision empty`, or `vision unavailable`. Then use physical weights and buttons as normal. The default build treats camera observations as unavailable until the model is integrated.
+Use one or two equal weights, for example two 200 g weights. Enter the `vision` command before each change in weight, then wait for the platform to settle.
 
-Bench thresholds start at 2 g stability, 5 g movement or empty tolerance, a 20 g minimum unit mass, and a 15% tolerance around expected stock weight. Tune them with the installed scale and actual products.
-
-### One-row bench check
-
-After calibration, use a known weight of at least 20 g to represent one Apple. Use two equal weights to test both positions. Set each simulated observation before changing the load or pressing Register.
-
-| Action | Serial Monitor result after the platform settles |
+| Action | Expected row state in Serial Monitor |
 | --- | --- |
-| Press Reset with the platform empty. | `Product unassigned \| Count 0 \| Alert none` |
-| Send `vision Apple`, place one weight, and press Register. | `Product Apple \| Count 1 \| Alert none` |
-| Send `vision Apple\|Apple` and add the second weight. | `Product Apple \| Count 2 \| Alert none` |
-| Send `vision Apple` and remove one weight. | `Product Apple \| Count 1 \| Alert none` |
-| Send `vision Orange` and leave the same weight in place. | `Product Apple \| Count 1 \| Alert misplaced` on the next 30-second check. |
-| Send `vision empty` and remove the last weight. | `Product Apple \| Count 0 \| Alert none` |
+| Press **Reset** with the platform empty. | Unassigned, count 0. |
+| Send `vision Apple`, place one weight, and press **Register**. | Apple, count 1. |
+| Send `vision Apple\|Apple` and add the second weight. | Apple, count 2. |
+| Send `vision Apple` and remove one weight. | Apple, count 1. |
+| Send `vision Orange` and leave the same weight in place. | The next 30-second check raises `misplaced`. The confirmed count stays at 1. |
+| Send `vision empty` and remove the last weight. | Apple, count 0, alert cleared. |
+| Press **Reset** again. | Unassigned, count 0. Register can now assign a new product. |
 
-Power-cycle the board and press Register with the platform empty. The row should retain its Apple assignment and print `Reset the row before registering a new item`. Press Reset to clear the assignment and finish the bench check.
+Bench defaults are a 2 g stability threshold, a 5 g movement and empty tolerance, a 20 g minimum unit mass, and a 15% tolerance around expected stock weight. Use `vision unavailable` to simulate an unclear camera check.
 
-## Simulate the row in Wokwi
+## Optional AWS sync
 
-The [SmartShelf circuit](diagram.json) adapts the [reference ESP32 and HX711 project](https://wokwi.com/projects/376345342186724353) to the XIAO ESP32-S3 and adds Register and Reset buttons. Wokwi offers 5 kg and 50 kg load-cell models. This circuit uses the 5 kg model for the 0–400 g bench scenario. Use the physical 10 kg cell for final calibration and sensitivity testing. The virtual HX711 uses Wokwi’s 5 V pin. Follow the 3.3 V-compatible wiring above for hardware. [Wokwi HX711 reference](https://docs.wokwi.com/parts/wokwi-hx711)
+1. Deploy the backend using the [AWS stack guide](../cloud/README.md). For each device, attach its active certificate to its matching IoT Thing (`row-1`, `row-2`, or `row-3`) and attach the policy named in the stack’s `RowPolicyName` output.
+2. Set up a local `secrets.h` using [secrets.example.h](secrets.example.h). Set `WIFI_SSID` and `WIFI_PASSWORD` to your **physical 2.4 GHz network**. Set `ROW_ID` to the Thing name and `AWS_IOT_ENDPOINT` to the endpoint hostname. Copy in `AmazonRootCA1.pem`, the device certificate, and the matching private key, including their PEM markers. Keep `secrets.h` local.
+3. Upload the sketch. Keep bench mode enabled to test AWS using the `vision` commands before integrating the camera model.
+4. In the AWS IoT MQTT test client, subscribe to `smartshelf/row-1/#`, substituting your row ID. Press Reset or register a product. The device sends the snapshot on `/events` over MQTT/TLS port `8883`. The backend replies with its revision on `/ack`. Check the dashboard for the resulting state. [AWS MQTT test client guide](https://docs.aws.amazon.com/iot/latest/developerguide/view-mqtt-messages.html)
 
-From this directory, build the firmware with simulated camera observations and AWS sync disabled.
+A build without `secrets.h` runs the local workflow. With AWS enabled, the device saves the latest snapshot and retries it until it receives an acknowledgement.
+
+## Optional offline Wokwi simulation
+
+The [simulation circuit](diagram.json) adapts the [reference ESP32 load-cell project](https://wokwi.com/projects/376345342186724353) to the XIAO and adds the two buttons. It uses Wokwi’s 5 kg load-cell model for the 0–400 g test range. Follow the wiring table above for the physical 10 kg cell. [Wokwi HX711 reference](https://docs.wokwi.com/parts/wokwi-hx711)
+
+From the `SmartShelfRow` directory, use Arduino CLI with the Espressif board package and HX711 library installed:
 
 ```sh
-arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default --build-property "compiler.cpp.extra_flags=-DSMARTSHELF_BENCH=1 -DSMARTSHELF_SIMULATION=1" --output-dir build .
+arduino-cli compile \
+  --fqbn esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default \
+  --build-property 'compiler.cpp.extra_flags=-DSMARTSHELF_BENCH=1 -DSMARTSHELF_SIMULATION=1' \
+  --output-dir build .
 ```
 
-Open this directory in VS Code and select **Wokwi: Start Simulator**. Enter load in kilograms in the HX711 control. Tare at **0 kg**, use **0.2 kg** for `c 200`, and use **0.4 kg** for two items. Follow the bench steps above with the virtual buttons and Serial Monitor.
+`SMARTSHELF_SIMULATION=1` disables AWS sync for this build. If the XIAO package is installed in Windows Arduino IDE, run the build with that installation’s Arduino CLI. Ubuntu/WSL has a separate board package installation.
 
-After rebuilding, stop and restart the simulation to load the new image. The first SmartShelf message is `SmartShelf row starting (Wokwi)`. The XIAO simulator uses Hardware CDC and JTAG. With Espressif core 4.0.0, `CDCOnBoot=default` enables the sketch console on that interface.
+Open the folder in VS Code and select **Wokwi: Start Simulator**. In the VS Code **Serial Monitor** extension, select **TCP**, host `localhost`, port `4000`, and **LF** as the line ending. Start monitoring and use the message box to enter commands. Keep the simulator tab visible. [Wokwi serial forwarding](https://docs.wokwi.com/vscode/project-config#serial-port-forwarding)
 
-To use the VS Code Serial Monitor extension’s input box, start the simulator and open **Serial Monitor**. Select **TCP**, enter host `localhost` and port `4000`, select **LF** as the line ending, and click **Start Monitoring**. Type commands in the message box and press **Enter**. Keep the Wokwi simulator tab visible. [Wokwi serial forwarding](https://docs.wokwi.com/vscode/project-config#serial-port-forwarding)
-
-With an authenticated Wokwi CLI, run the [automated scenario](row-scenario.yaml).
+Use **0 kg** to tare, **0.2 kg** for `c 200` and the one-item test, and **0.4 kg** for two items. With an authenticated Wokwi CLI, you can run the [automated scenario](row-scenario.yaml):
 
 ```sh
 wokwi-cli . --scenario row-scenario.yaml --timeout 60000
 ```
-
-## Enable AWS sync
-
-Install **PubSubClient** and create `secrets.h` locally from `secrets.example.h`. Set `ROW_ID` to the board’s IoT thing name, using `row-1`, `row-2`, or `row-3`. Enter the AWS IoT data endpoint hostname and this board’s certificate and private key. The sketch builds without the credentials file for local bench work.
-
-The device saves each new snapshot before publishing. It retries the newest saved snapshot until AWS replies on the row’s acknowledgement topic. After restart it resends the saved snapshot so a lost acknowledgement is safe.

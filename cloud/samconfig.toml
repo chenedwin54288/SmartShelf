@@ -1,0 +1,15 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "smartshelf"
+resolve_s3 = true
+s3_prefix = "smartshelf"
+region = "eu-north-1"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+disable_rollback = true
+parameter_overrides = "IoTDataEndpoint=\"apb902xzipes9-ats.iot.eu-north-1.amazonaws.com\""
+image_repositories = []
+
+[default.global.parameters]
+region = "eu-north-1"

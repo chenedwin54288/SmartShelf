@@ -20,7 +20,7 @@
 #include "esp_camera.h"
 #include "img_converters.h"
 #include "esp_heap_caps.h"
-#include <IoT_AI-driven_Smart_Grocery_Cart_inferencing.h>
+#include <Fruits_inferencing.h> //RGB
 #include "edge-impulse-sdk/dsp/image/image.hpp"
 
 #include "secrets.h"

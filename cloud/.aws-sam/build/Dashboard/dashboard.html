@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>SmartShelf inventory</title>
+  <style>
+    :root { font: 16px/1.5 system-ui, sans-serif; color: #172723; background: #f1f5f2; }
+    * { box-sizing: border-box; }
+    main { max-width: 66rem; margin: 4rem auto; padding: 0 1.25rem; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; }
+    h1 { font-size: clamp(1.75rem, 4vw, 2.5rem); margin: 0; letter-spacing: -.04em; }
+    h2 { font-size: 1rem; margin: 0; color: #496259; }
+    button { border: 1px solid #48665c; border-radius: .5rem; padding: .6rem 1rem; color: #153a2b; background: #fff; font: inherit; cursor: pointer; }
+    button:hover { background: #e6f0eb; }
+    button:disabled { cursor: wait; }
+    #rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; }
+    article { background: #fff; border: 1px solid #d2ded7; border-radius: .9rem; padding: 1.25rem; }
+    .product { font-size: 1.35rem; font-weight: 650; overflow-wrap: anywhere; margin: .65rem 0; }
+    .count { font-size: 1.1rem; margin: .35rem 0; }
+    .alert { color: #8b3c16; font-weight: 600; }
+    .sync, #status { color: #496259; font-size: .9rem; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>SmartShelf inventory</h1>
+    <button id="refresh" type="button">Refresh</button>
+  </header>
+  <p id="status" role="status"></p>
+  <section id="rows" aria-label="Shelf rows"></section>
+</main>
+<script>
+  const rows = document.getElementById("rows");
+  const status = document.getElementById("status");
+  const refreshButton = document.getElementById("refresh");
+  const alertMessages = {
+    misplaced: "Wrong product detected",
+    review_required: "Stock needs review",
+  };
+
+  function addText(parent, tag, text, className = "") {
+    const element = document.createElement(tag);
+    element.className = className;
+    element.textContent = text;
+    parent.append(element);
+  }
+
+  function rowCard(row) {
+    const card = document.createElement("article");
+    addText(card, "h2", "Row " + row.row_id.slice(-1));
+    addText(card, "p", row.product || "Unassigned", "product");
+    addText(card, "p", `${row.count} of 2 confirmed`, "count");
+    if (alertMessages[row.alert]) addText(card, "p", alertMessages[row.alert], "alert");
+    const synced = row.updated_at ? new Date(row.updated_at).toLocaleString() : "Awaiting first update";
+    addText(card, "p", row.updated_at ? "Last sync " + synced : synced, "sync");
+    return card;
+  }
+
+  async function refresh() {
+    if (refreshButton.disabled) return;
+    refreshButton.disabled = true;
+    status.textContent = "Refreshing inventory…";
+    try {
+      const response = await fetch("./rows", { cache: "no-store" });
+      if (!response.ok) throw new Error("Inventory request failed");
+      const inventory = await response.json();
+      rows.replaceChildren(...inventory.rows.map(rowCard));
+      status.textContent = "";
+    } catch {
+      status.textContent = "Could not refresh inventory. Try again in a moment.";
+    } finally {
+      refreshButton.disabled = false;
+    }
+  }
+
+  refreshButton.addEventListener("click", refresh);
+  refresh();
+  setInterval(refresh, 30000);
+</script>
+</body>
+</html>

@@ -9,7 +9,7 @@
 #include "RowSync.h"
 
 #ifndef SMARTSHELF_BENCH
-#define SMARTSHELF_BENCH 0
+#define SMARTSHELF_BENCH 1
 #endif
 
 RowController row;
