@@ -1,17 +1,155 @@
 # SmartShelf AWS stack
 
-Deploy in the same region as the devices’ AWS IoT Core endpoint. The existing SmartShelf AWS IoT prototype uses Stockholm (`eu-north-1`). Run these commands from `cloud/` with the AWS CLI and AWS SAM CLI configured for the target account.
+Deploy the stack in the same region as the devices’ AWS IoT Core endpoint. The current SmartShelf deployment uses Stockholm (`eu-north-1`).
+
+## 1. Install the CLI tools on Ubuntu or WSL
+
+These commands use the `x86_64` installers. Check your architecture with `uname -m`. For ARM64 or another operating system, choose the matching installers in the AWS guides. [AWS CLI installation](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) · [AWS SAM CLI installation](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html)
+
+### AWS CLI v2
+
+The `aws` command signs in to your AWS account and looks up resources such as the IoT endpoint and CloudFormation stack outputs.
+
+1. Install the download and extraction tools.
+
+   ```sh
+   sudo apt update
+   sudo apt install curl unzip
+   ```
+
+2. Download and extract the installer in a temporary directory.
+
+   ```sh
+   aws_cli_install_dir=$(mktemp -d)
+   cd "$aws_cli_install_dir"
+   curl -fL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o awscliv2.zip
+   unzip awscliv2.zip
+   ```
+
+3. Install the CLI and check that the output starts with `aws-cli/2.`.
+
+   ```sh
+   sudo ./aws/install
+   aws --version
+   ```
+
+### AWS SAM CLI
+
+The `sam` command validates the template, builds the Lambda packages, and deploys the stack through CloudFormation.
+
+1. Download and extract the official SAM CLI release in a temporary directory.
+
+   ```sh
+   sam_cli_install_dir=$(mktemp -d)
+   cd "$sam_cli_install_dir"
+   curl -fL https://github.com/aws/aws-sam-cli/releases/latest/download/aws-sam-cli-linux-x86_64.zip -o aws-sam-cli.zip
+   unzip aws-sam-cli.zip -d sam-installation
+   ```
+
+2. Install SAM and check that it prints `SAM CLI, version` followed by a version number.
+
+   ```sh
+   sudo ./sam-installation/install
+   sam --version
+   ```
+
+## 2. Sign in to AWS
+
+Run `aws login --region eu-north-1` and finish signing in through the browser. If WSL cannot open a browser, add `--remote` and follow the instructions printed in the terminal. [AWS CLI sign-in](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)
+
+Check that the CLI shows the account where you want to deploy SmartShelf.
 
 ```sh
+aws sts get-caller-identity --region eu-north-1
+```
+
+## 3. Deploy the stack
+
+From the repository root, enter `cloud/` and look up your account’s AWS IoT Data-ATS hostname.
+
+```sh
+cd cloud
 aws iot describe-endpoint --endpoint-type iot:Data-ATS --region eu-north-1 --query endpointAddress --output text
+```
+
+Validate `template.yaml`, build the Lambda packages, and start guided deployment.
+
+```sh
 sam validate --lint --region eu-north-1
 sam build
 sam deploy --guided --region eu-north-1
 ```
 
-Enter the hostname from the first command as the `IoTDataEndpoint` stack parameter. In AWS IoT Core create things named `row-1`, `row-2`, and `row-3` as needed. For each board, create and activate its own certificate, attach it to the matching thing and attach the policy from the stack’s `RowPolicyName` output. Put the board’s credentials in the local [firmware configuration](../SmartShelfRow/README.md). Confirm an email subscription to the SNS topic from the `AlertsTopicArn` output to receive notifications.
+Enter these values when prompted.
 
-The device publishes JSON on `smartshelf/<row_id>/events`. After DynamoDB accepts the snapshot or determines it is stale, AWS replies on `smartshelf/<row_id>/ack` with the message revision as decimal text. The table stores the live row and its accepted revisions together. Repeated messages do not create another history entry. SNS delivery may repeat when AWS retries the notification handler.
+| Prompt | Value |
+| --- | --- |
+| Stack Name | `smartshelf` |
+| AWS Region | `eu-north-1` |
+| `IoTDataEndpoint` | The hostname printed by `aws iot describe-endpoint` |
+| `DashboardPassword` | A unique password of at least 24 characters |
+| Allow SAM CLI IAM role creation | `Y` |
 
+If SAM asks `Dashboard has no authentication. Is this okay?`, answer `y` for this template. The dashboard Lambda checks the credentials for both the page and the API. If SAM asks to confirm the change set, review it and approve it to start deployment. Choose `n` at **Save arguments to configuration file** to keep the dashboard password out of `samconfig.toml`. [SAM guided deployment](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/sam-cli-command-reference-sam-deploy.html)
 
-Open the `DashboardUrl` stack output and sign in as `viewer` with the `DashboardPassword` you entered during deployment. Use a unique password of at least 24 characters. The dashboard and its read-only `GET /rows` API use the same credentials over HTTPS. The page refreshes automatically every 30 seconds.
+## 4. Connect the boards and set up email alerts
+
+1. In AWS IoT Core, create a Thing named `row-1`, `row-2`, or `row-3` for each board you use. Create and activate a separate device certificate for each board.
+2. Attach each certificate to its matching Thing and to the IoT policy listed in the stack’s `RowPolicyName` output. Configure the Thing name, endpoint, and certificate files in the board’s local `secrets.h`. [Firmware configuration](../SmartShelfRow/README.md#optional-aws-sync)
+3. For email alerts, create an email subscription to the SNS topic listed in `AlertsTopicArn` and confirm it using the link in the message from AWS.
+
+## 5. Open the dashboard
+
+In the AWS console, select **Stockholm (`eu-north-1`)**, open **CloudFormation → Stacks → smartshelf**, and select **Outputs**. Open the `DashboardUrl` value. [CloudFormation stack outputs](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/outputs-section-structure.html)
+
+You can also print the URL from the terminal.
+
+```sh
+aws cloudformation describe-stacks --stack-name smartshelf --region eu-north-1 \
+  --query 'Stacks[0].Outputs[?OutputKey==`DashboardUrl`].OutputValue | [0]' --output text
+```
+
+Sign in as `viewer` and enter the password you set as `DashboardPassword`. The page refreshes every 30 seconds.
+
+## How the AWS stack works
+
+```mermaid
+flowchart LR
+    Row[ESP32 row] -->|MQTT snapshot| IoT[AWS IoT Core]
+    IoT -->|IoT rule| Ingest[Ingest Lambda]
+    Ingest -->|Save revision| Inventory[(DynamoDB)]
+    Ingest -->|Publish acknowledgement| IoT
+    IoT -->|MQTT acknowledgement| Row
+    Inventory -->|DynamoDB Stream| Notify[Notification Lambda]
+    Notify --> Alerts[SNS email alerts]
+    Browser -->|HTTPS| Api[API Gateway]
+    Api --> Dashboard[Dashboard Lambda]
+    Dashboard -->|Read current rows| Inventory
+```
+
+### Device protocol and inventory writes
+
+Each ESP32 connects to AWS IoT Core using MQTT over mutual TLS on port `8883`. It checks the AWS server certificate against its root CA and authenticates with its own device certificate and private key. The IoT policy binds its MQTT client ID and topics to its Thing name. [AWS IoT device protocols](https://docs.aws.amazon.com/iot/latest/developerguide/protocols.html)
+
+When inventory changes, the device saves its latest row snapshot locally and publishes the full state as JSON to `smartshelf/<row_id>/events`. For example, `row-1` could send this snapshot to `smartshelf/row-1/events`.
+
+```json
+{
+  "schema_version": 1,
+  "row_id": "row-1",
+  "revision": 7,
+  "product": "cake",
+  "count": 1,
+  "alert": "none"
+}
+```
+
+The IoT rule routes `smartshelf/+/events` to the ingest Lambda. The Lambda validates the snapshot and checks that its `row_id` agrees with the topic. DynamoDB applies only newer revisions and writes the current row and a history entry in one transaction.
+
+After a write succeeds or DynamoDB confirms the revision is already stored or superseded, the Lambda publishes the incoming revision as decimal text on `smartshelf/<row_id>/ack`. For the example above, the reply is `7` on `smartshelf/row-1/ack`. The board retries until it receives an acknowledgement for the revision it sent. Duplicate messages leave the current row and history intact. If inventory changes several times while the device is offline, it sends the latest snapshot when it reconnects.
+
+### Email alerts and dashboard reads
+
+DynamoDB Streams passes changes to current rows to the notification Lambda. It publishes to SNS when a row first reports `misplaced` or an assigned product enters low stock at one unit or fewer. SNS delivers the message to confirmed subscribers. A Lambda retry can repeat an email.
+
+API Gateway routes `GET /` to the dashboard page and `GET /rows` to its read-only JSON API. The dashboard Lambda checks the shared HTTP Basic credentials over HTTPS and reads the latest confirmed state for each row from DynamoDB. The browser polls `GET /rows` every 30 seconds.

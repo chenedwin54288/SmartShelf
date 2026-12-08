@@ -56,6 +56,12 @@ These thresholds apply to both the physical shelf and the Wokwi bench.
 | **20 g minimum** | Register accepts a single detected item that weighs at least 20 g and saves its measured weight as the unit weight. |
 | **15% stock tolerance** | The firmware multiplies the saved unit weight by the detected count. It accepts a scale reading within 15% of that expected weight, with a minimum tolerance of 5 g. For two 100 g items, the accepted range is 170–230 g. |
 
+## 5. Open the AWS dashboard
+
+Open the dashboard in your browser and sign in as `viewer` with the `DashboardPassword` set during deployment. [Open the SmartShelf dashboard](https://vhg7e08dk7.execute-api.eu-north-1.amazonaws.com/)
+
+The page shows the assigned product, confirmed count, alert, and last cloud update for each row. It refreshes automatically every 30 seconds. For another deployment, use that stack’s `DashboardUrl`. [Find your dashboard URL](../cloud/README.md#5-open-the-dashboard)
+
 ## Optional AWS sync
 
 1. Deploy the backend using the [AWS stack guide](../cloud/README.md). For each device, attach its active certificate to its matching IoT Thing (`row-1`, `row-2`, or `row-3`) and attach the policy named in the stack’s `RowPolicyName` output.
