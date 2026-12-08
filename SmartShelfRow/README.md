@@ -62,6 +62,29 @@ Open the dashboard in your browser and sign in as `viewer` with the `DashboardPa
 
 The page shows the assigned product, confirmed count, alert, and last cloud update for each row. It refreshes automatically every 30 seconds. For another deployment, use that stack’s `DashboardUrl`. [Find your dashboard URL](../cloud/README.md#5-open-the-dashboard)
 
+## STATE MACHINE
+
+```mermaid
+stateDiagram-v2
+    [*] --> Boot
+    Boot --> Unassigned: No saved assignment
+    Boot --> Monitoring: Restore saved assignment
+
+    Unassigned --> Registering: Press Register with a fresh weight reading
+    Registering --> Monitoring: Detect exactly one item weighing at least 20 g
+    Registering --> Unassigned: Registration fails or reaches the 15 s limit
+
+    Monitoring --> Verifying: First check after restart, weight changes by at least 5 g, or 30 s elapse
+    Verifying --> Retry: First unclear result
+    Retry --> Verifying: Wait at least 1 s and let the weight settle
+    Verifying --> Monitoring: Confirm the count or record an alert
+
+    Monitoring --> Unassigned: Press Reset
+```
+
+**Reset** also returns the row to **Unassigned** during registration, verification, or a retry. It clears the product assignment, count, and alert, and discards any pending camera result.
+
+
 ## Optional AWS sync
 
 1. Deploy the backend using the [AWS stack guide](../cloud/README.md). For each device, attach its active certificate to its matching IoT Thing (`row-1`, `row-2`, or `row-3`) and attach the policy named in the stack’s `RowPolicyName` output.
