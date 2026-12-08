@@ -1,0 +1,49 @@
+# SmartShelf Wokwi simulation
+
+Simulate one shelf row with a XIAO ESP32-S3, an HX711 load cell, and Register and Reset buttons. The build uses the SmartShelfRow sketch with simulated camera observations and AWS sync disabled. [Row firmware and hardware setup](../SmartShelfRow/README.md)
+
+The circuit uses Wokwi’s 5 kg load-cell model for the 0–400 g walkthrough. [Simulation circuit](diagram.json) · [Original ESP32 load-cell project](https://wokwi.com/projects/376345342186724353) · [Wokwi HX711 reference](https://docs.wokwi.com/parts/wokwi-hx711)
+
+## 1. Build the firmware
+
+Use Arduino CLI with **esp32 by Espressif Systems 4.0.0** and **HX711 Arduino Library** by Bogdan Necula installed. Use the CLI from the same environment as your installed board package and library. For a Windows Arduino IDE installation, the bundled CLI is usually at `C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe`.
+
+Run this from the repository root.
+
+```sh
+cd SmartShelfWokwi
+arduino-cli compile --fqbn "esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default" --build-property "compiler.cpp.extra_flags=-DSMARTSHELF_BENCH=1 -DSMARTSHELF_SIMULATION=1" --export-binaries=false --build-path build ../SmartShelfRow
+```
+
+The command writes `SmartShelfRow.ino.merged.bin` and `SmartShelfRow.ino.elf` to `SmartShelfWokwi/build/`. Wokwi loads them through the project configuration. Run the build again after changing the firmware. [wokwi.toml](wokwi.toml)
+
+## 2. Start the simulator and connect Serial Monitor
+
+1. Install **Wokwi for VS Code** and **Serial Monitor**. Activate Wokwi if the extension prompts for a license. [Wokwi installation guide](https://docs.wokwi.com/vscode/getting-started#installation)
+2. Open `SmartShelfWokwi` as the folder in VS Code. Open the Command Palette and select **Wokwi: Start Simulator**.
+3. In the **Serial Monitor** panel, select **TCP**, enter `localhost` and port `4000`, and choose **LF** as the line ending. Start monitoring and send commands from the message box. Keep the simulator tab visible. [Wokwi serial forwarding](https://docs.wokwi.com/vscode/project-config#serial-port-forwarding)
+
+## 3. Calibrate and test inventory
+
+1. Set the simulated load to **0 kg** and press **Reset**. Send `t` in Serial Monitor and wait for `Tare sampled`.
+2. Set the load to **0.2 kg** and send `c 200`. Wait for `Calibration saved`.
+3. Keep the load at **0.2 kg** for the first registration. Send each `vision` command before changing the load so the firmware sees the intended detection when it checks the scale.
+
+| Action | Expected row state in Serial Monitor |
+| --- | --- |
+| Send `vision cake` and press **Register** at **0.2 kg**. | `cake`, count 1. |
+| Send `vision cake\|cake` and set the load to **0.4 kg**. | `cake`, count 2. |
+| Send `vision cake` and set the load to **0.2 kg**. | `cake`, count 1. |
+| Send `vision nakd` and leave the load at **0.2 kg**. | The next 30-second check raises `misplaced`. The confirmed count stays at 1. |
+| Send `vision empty` and set the load to **0 kg**. | `cake`, count 0, alert cleared. |
+| Press **Reset**. | Unassigned, count 0. |
+
+Send `vision unavailable` to simulate an unclear camera result. If both attempts at an inventory check fail, the row keeps its last confirmed count and raises `review_required`. [Weight thresholds](../SmartShelfRow/README.md#weight-thresholds)
+
+## 4. Run the automated scenario
+
+With Wokwi CLI installed and `WOKWI_CLI_TOKEN` set, run this from `SmartShelfWokwi`. The scenario uses `Apple` and `Orange` as its simulated product labels. [Wokwi CLI setup](https://docs.wokwi.com/wokwi-ci/cli-usage) · [Scenario](row-scenario.yaml)
+
+```sh
+wokwi-cli . --scenario row-scenario.yaml --timeout 60000
+```

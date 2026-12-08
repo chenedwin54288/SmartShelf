@@ -1,6 +1,6 @@
 # SmartShelf row firmware
 
-Each row uses a XIAO ESP32-S3 Sense, an HX711 amplifier with a 10 kg load cell, and two buttons. The default build uses the trained SmartShelf camera model. Bench mode lets you check the buttons and scale with simulated camera observations.
+Each row uses a XIAO ESP32-S3 Sense, an HX711 amplifier with a 10 kg load cell, and two buttons. The default build uses the trained SmartShelf camera model. For the simulator build, serial commands, and test walkthrough, see the [Wokwi guide](../SmartShelfWokwi/README.md).
 
 ## 1. Install the Arduino tools
 
@@ -44,21 +44,17 @@ Connect the load cell to the HX711 excitation and signal terminals using the loa
 
 To inspect the model’s detections on the original camera image, upload the [CameraWebServer sketch](../CameraWebServer/README.md) and use **Detect once**.
 
-### With simulated detections
+### Weight thresholds
 
-Use one or two equal weights, for example two 200 g weights. Enter the `vision` command before each change in weight, then wait for the platform to settle.
+These thresholds apply to both the physical shelf and the Wokwi bench.
 
-| Action | Expected row state in Serial Monitor |
+| Setting | What it means |
 | --- | --- |
-| Press **Reset** with the platform empty. | Unassigned, count 0. |
-| Send `vision Apple`, place one weight, and press **Register**. | Apple, count 1. |
-| Send `vision Apple\|Apple` and add the second weight. | Apple, count 2. |
-| Send `vision Apple` and remove one weight. | Apple, count 1. |
-| Send `vision Orange` and leave the same weight in place. | The next 30-second check raises `misplaced`. The confirmed count stays at 1. |
-| Send `vision empty` and remove the last weight. | Apple, count 0, alert cleared. |
-| Press **Reset** again. | Unassigned, count 0. Register can now assign a new product. |
-
-Bench defaults are a 2 g stability threshold, a 5 g movement and empty tolerance, a 20 g minimum unit mass, and a 15% tolerance around expected stock weight. Use `vision unavailable` to simulate an unclear camera check.
+| **2 g stability** | The weight must stay within 2 g of the reference reading for 1 second before a camera check can start. |
+| **5 g movement** | On an assigned row, a change of at least 5 g from the last checked weight triggers a new check once the weight settles. |
+| **5 g empty tolerance** | If the camera detects zero items, a reading within 5 g of zero counts as empty. |
+| **20 g minimum** | Register accepts a single detected item that weighs at least 20 g and saves its measured weight as the unit weight. |
+| **15% stock tolerance** | The firmware multiplies the saved unit weight by the detected count. It accepts a scale reading within 15% of that expected weight, with a minimum tolerance of 5 g. For two 100 g items, the accepted range is 170–230 g. |
 
 ## Optional AWS sync
 
@@ -68,26 +64,3 @@ Bench defaults are a 2 g stability threshold, a 5 g movement and empty tolerance
 4. In the AWS IoT MQTT test client, subscribe to `smartshelf/row-1/#`, substituting your row ID. Press Reset or register a product. The device sends the snapshot on `/events` over MQTT/TLS port `8883`. The backend replies with its revision on `/ack`. Check the dashboard for the resulting state. [AWS MQTT test client guide](https://docs.aws.amazon.com/iot/latest/developerguide/view-mqtt-messages.html)
 
 A build without `secrets.h` runs the local workflow. With AWS enabled, the device saves the latest snapshot and retries it until it receives an acknowledgement.
-
-## Optional offline Wokwi simulation
-
-The [simulation circuit](diagram.json) adapts the [reference ESP32 load-cell project](https://wokwi.com/projects/376345342186724353) to the XIAO and adds the two buttons. It uses Wokwi’s 5 kg load-cell model for the 0–400 g test range. Follow the wiring table above for the physical 10 kg cell. [Wokwi HX711 reference](https://docs.wokwi.com/parts/wokwi-hx711)
-
-From the `SmartShelfRow` directory, use Arduino CLI with the Espressif board package and HX711 library installed:
-
-```sh
-arduino-cli compile \
-  --fqbn esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default \
-  --build-property 'compiler.cpp.extra_flags=-DSMARTSHELF_BENCH=1 -DSMARTSHELF_SIMULATION=1' \
-  --output-dir build .
-```
-
-`SMARTSHELF_SIMULATION=1` disables AWS sync for this build. If the XIAO package is installed in Windows Arduino IDE, run the build with that installation’s Arduino CLI. Ubuntu/WSL has a separate board package installation.
-
-Open the folder in VS Code and select **Wokwi: Start Simulator**. In the VS Code **Serial Monitor** extension, select **TCP**, host `localhost`, port `4000`, and **LF** as the line ending. Start monitoring and use the message box to enter commands. Keep the simulator tab visible. [Wokwi serial forwarding](https://docs.wokwi.com/vscode/project-config#serial-port-forwarding)
-
-Use **0 kg** to tare, **0.2 kg** for `c 200` and the one-item test, and **0.4 kg** for two items. With an authenticated Wokwi CLI, you can run the [automated scenario](row-scenario.yaml):
-
-```sh
-wokwi-cli . --scenario row-scenario.yaml --timeout 60000
-```
