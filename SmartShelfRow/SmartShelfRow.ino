@@ -7,10 +7,7 @@
 
 #include "RowController.h"
 #include "RowSync.h"
-
-#ifndef SMARTSHELF_BENCH
-#define SMARTSHELF_BENCH 1
-#endif
+#include "RowVision.h"
 
 RowController row;
 #if SMARTSHELF_BENCH
@@ -277,13 +274,8 @@ void setup() {
   if (calibrationStoreReady && calibrationStore.getBytesLength("calibration") == sizeof(calibration)) {
     calibrationStore.getBytes("calibration", &calibration, sizeof(calibration));
   }
-}
-
-Observation captureObservation() {
-#if SMARTSHELF_BENCH
-  return benchObservation;
-#else
-  return {};
+#if !SMARTSHELF_BENCH
+  startRowVision();
 #endif
 }
 
@@ -307,8 +299,14 @@ void loop() {
   else if (registerItem && calibrationStep == CalibrationStep::Idle) row.registerItem(now);
   pollScale(now);
   pollSerial();
-  if (const uint32_t token = row.requestCapture(now)) {
-    row.finishCapture(token, captureObservation(), millis());
+  if (calibrationStep == CalibrationStep::Idle) {
+#if SMARTSHELF_BENCH
+    if (const uint32_t token = row.requestCapture(now)) {
+      row.finishCapture(token, benchObservation, millis());
+    }
+#else
+    pollRowVision(row, millis());
+#endif
   }
   printFeedback(row.takeFeedback());
   const RowState &state = row.state();

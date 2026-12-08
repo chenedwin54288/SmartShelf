@@ -87,4 +87,14 @@ int main() {
   reboot.restore(row.state());
   assert(reboot.state().revision == row.state().revision);
   assert(!reboot.assigned());
+
+  RowController slowCamera;
+  feed(slowCamera, 200, 0, 1000);
+  slowCamera.registerItem(1000);
+  const auto inProgress = slowCamera.requestCapture(1000);
+  assert(inProgress);
+  feed(slowCamera, 200, 1100, 16000);
+  slowCamera.finishCapture(inProgress, seen({"cake"}), 16000);
+  assert(!slowCamera.assigned());
+  assert(slowCamera.takeFeedback() == Feedback::RegistrationFailed);
 }

@@ -1,6 +1,8 @@
 # SmartShelf grocery camera
 
-SmartShelf runs an Edge Impulse FOMO object detection model on a Seeed Studio XIAO ESP32-S3 Sense. Press **Detect once** in the browser to capture one image and see the detections overlaid on it.
+SmartShelf runs a 160 × 160 RGB Edge Impulse FOMO model on a Seeed Studio XIAO ESP32-S3 Sense. The model detects `cake`, `fisherman`, and `nakd`. Press **Detect once** in the browser to capture one image and see the detections overlaid on it.
+
+Upload this standalone sketch to check the camera and model. Upload [SmartShelfRow](../SmartShelfRow/README.md) to run the shelf’s scale, buttons, and inventory workflow.
 
 ## Assemble the hardware
 
@@ -20,8 +22,8 @@ The camera uses the Sense expansion board’s connector. No jumper wires, microS
    https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
    ```
 
-2. In Boards Manager, install **esp32 by Espressif Systems**.
-3. In **Sketch → Include Library → Add .ZIP Library…**, select the bundled [Smart Grocery Cart Edge Impulse Arduino library](ei-iot-ai-driven-smart-grocery-cart-arduino-1.0.4-image-data%2C-image%2C-object-detection-%28images%29.zip). This provides `IoT_AI-driven_Smart_Grocery_Cart_inferencing.h`.
+2. In Boards Manager, install **esp32 by Espressif Systems**. The SmartShelf model was built and checked with core **4.0.0**.
+3. In **Sketch → Include Library → Add .ZIP Library…**, select [ei-smartshelf-1.zip](../SmartShelfTrainedModel/ei-smartshelf-1.zip). This provides `SmartShelf_inferencing.h`.
 4. Open [CameraWebServer.ino](CameraWebServer.ino) and keep `ei_memory.cpp` and `partitions.csv` in the same folder.
 5. Under **Tools**, select **XIAO_ESP32S3**, choose the board’s USB serial port, and set **PSRAM → OPI PSRAM**. If the USB Serial Monitor is blank after upload, check **USB CDC On Boot → Enabled** where that option is available.
 
@@ -49,7 +51,7 @@ The sketch reads these values when it compiles. Keep the populated file on your 
 | Symptom | What to check |
 | --- | --- |
 | `secrets.h: No such file or directory` | Create `secrets.h` next to `CameraWebServer.ino`. Check that the editor didn’t append `.txt`. |
-| `IoT_AI-driven_Smart_Grocery_Cart_inferencing.h: No such file or directory` | Add the bundled Smart Grocery Cart ZIP as an Arduino library, then compile again. |
+| `SmartShelf_inferencing.h: No such file or directory` | Add `ei-smartshelf-1.zip` as an Arduino library, then compile again. |
 | `PSRAM: NO` | Select **XIAO_ESP32S3**, enable **OPI PSRAM**, and upload again. |
 | `Camera init failed` | Disconnect USB power and check the Sense expansion board and camera ribbon connections. Reconnect and retry. |
 | `Wi-Fi connection failed` | Check the SSID and password in `secrets.h`, confirm the network offers 2.4 GHz, and upload again if you changed the file. |

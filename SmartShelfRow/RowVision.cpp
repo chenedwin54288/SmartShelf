@@ -1,0 +1,198 @@
+#include "RowVision.h"
+
+#if !SMARTSHELF_BENCH
+#include <Arduino.h>
+#include <SmartShelf_inferencing.h>
+#include "edge-impulse-sdk/dsp/image/image.hpp"
+#include "esp_camera.h"
+#include "esp_heap_caps.h"
+#include "esp_jpeg_dec.h"
+#include <climits>
+#include <cstring>
+
+#if EI_CLASSIFIER_SENSOR != EI_CLASSIFIER_SENSOR_CAMERA || \
+    EI_CLASSIFIER_OBJECT_DETECTION_LAST_LAYER != EI_CLASSIFIER_LAST_LAYER_FOMO
+#error "SmartShelfRow requires an Edge Impulse FOMO camera model."
+#endif
+
+// The model's arena exceeds internal RAM. Preserve 16-byte alignment for ESP-NN.
+void *ei_calloc(size_t count, size_t size) {
+  if (size && count > SIZE_MAX / size) return nullptr;
+  const uint32_t caps = count * size >= 64 * 1024
+                            ? MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
+                            : MALLOC_CAP_DEFAULT;
+  return heap_caps_aligned_calloc(16, count, size, caps);
+}
+
+namespace {
+constexpr size_t FRAME_SIDE = 240;
+constexpr size_t FRAME_BYTES = FRAME_SIDE * FRAME_SIDE * 3;
+constexpr size_t MODEL_SIDE = EI_CLASSIFIER_INPUT_WIDTH;
+constexpr size_t MODEL_PIXELS = MODEL_SIDE * MODEL_SIDE;
+static_assert(MODEL_SIDE > 0 && MODEL_SIDE <= FRAME_SIDE &&
+              EI_CLASSIFIER_INPUT_HEIGHT == MODEL_SIDE,
+              "The row camera requires a square model input up to 240 pixels.");
+
+struct CaptureResult {
+  uint32_t token;
+  Observation observation;
+};
+
+QueueHandle_t requests = nullptr;
+QueueHandle_t results = nullptr;
+bool capturePending = false;
+uint8_t *pixels = nullptr;
+
+bool initCamera() {
+  if (!psramFound()) {
+    Serial.println("Camera needs OPI PSRAM");
+    return false;
+  }
+  camera_config_t config = {};
+  config.ledc_channel = LEDC_CHANNEL_0;
+  config.ledc_timer = LEDC_TIMER_0;
+  // XIAO ESP32-S3 Sense camera pins.
+  config.pin_d0 = 15;
+  config.pin_d1 = 17;
+  config.pin_d2 = 18;
+  config.pin_d3 = 16;
+  config.pin_d4 = 14;
+  config.pin_d5 = 12;
+  config.pin_d6 = 11;
+  config.pin_d7 = 48;
+  config.pin_xclk = 10;
+  config.pin_pclk = 13;
+  config.pin_vsync = 38;
+  config.pin_href = 47;
+  config.pin_sccb_sda = 40;
+  config.pin_sccb_scl = 39;
+  config.pin_pwdn = -1;
+  config.pin_reset = -1;
+  config.xclk_freq_hz = 20000000;
+  config.pixel_format = PIXFORMAT_JPEG;
+  config.frame_size = FRAMESIZE_240X240;
+  config.jpeg_quality = 20;
+  config.fb_count = 1;
+  config.fb_location = CAMERA_FB_IN_PSRAM;
+  config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
+
+  const esp_err_t error = esp_camera_init(&config);
+  if (error == ESP_OK) return true;
+  Serial.printf("Camera init failed: 0x%x\n", static_cast<unsigned>(error));
+  return false;
+}
+
+int getImageData(size_t offset, size_t length, float *output) {
+  if (offset > MODEL_PIXELS || length > MODEL_PIXELS - offset) return -1;
+  for (size_t i = 0; i < length; ++i) {
+    const uint8_t *pixel = pixels + (offset + i) * 3;
+    output[i] = (uint32_t(pixel[0]) << 16) | (uint32_t(pixel[1]) << 8) | pixel[2];
+  }
+  return 0;
+}
+
+bool decodeFrame(const camera_fb_t &frame) {
+  if (frame.format != PIXFORMAT_JPEG || frame.len == 0 || frame.len > INT_MAX) return false;
+  jpeg_dec_handle_t decoder;
+  jpeg_dec_config_t config = DEFAULT_JPEG_DEC_CONFIG();
+  if (jpeg_dec_open(&config, &decoder) != JPEG_ERR_OK) return false;
+
+  jpeg_dec_header_info_t header = {};
+  jpeg_dec_io_t io = {};
+  io.inbuf = frame.buf;
+  io.inbuf_len = static_cast<int>(frame.len);
+  io.outbuf = pixels;
+  int outputSize = 0;
+  const bool decoded = jpeg_dec_parse_header(decoder, &io, &header) == JPEG_ERR_OK &&
+      header.width == FRAME_SIDE && header.height == FRAME_SIDE &&
+      jpeg_dec_get_outbuf_len(decoder, &outputSize) == JPEG_ERR_OK &&
+      outputSize == static_cast<int>(FRAME_BYTES) && jpeg_dec_process(decoder, &io) == JPEG_ERR_OK;
+  jpeg_dec_close(decoder);
+  return decoded;
+}
+
+Observation captureObservation() {
+  // With one buffer, the queued image may predate the weight or button trigger.
+  camera_fb_t *frame = esp_camera_fb_get();
+  if (!frame) return {};
+  esp_camera_fb_return(frame);
+  frame = esp_camera_fb_get();
+  if (!frame) return {};
+
+  const bool decoded = decodeFrame(*frame);
+  esp_camera_fb_return(frame);
+  if (!decoded) return {};
+
+  if (MODEL_SIDE != FRAME_SIDE &&
+      ei::image::processing::resize_image(pixels, FRAME_SIDE, FRAME_SIDE,
+                                         pixels, MODEL_SIDE, MODEL_SIDE, 3) != 0) return {};
+
+  ei::signal_t signal = {};
+  signal.total_length = MODEL_PIXELS;
+  signal.get_data = getImageData;
+  ei_impulse_result_t result = {};
+  const EI_IMPULSE_ERROR error = run_classifier(&signal, &result, false);
+  if (error != EI_IMPULSE_OK) {
+    Serial.printf("FOMO inference failed: %d\n", static_cast<int>(error));
+    return {};
+  }
+
+  Observation observation;
+  observation.available = true;
+  for (size_t i = 0; i < result.bounding_boxes_count; ++i) {
+    const auto &box = result.bounding_boxes[i];
+    if (!box.label || !(box.value >= EI_CLASSIFIER_OBJECT_DETECTION_THRESHOLD)) continue;
+    if (observation.count == OBSERVATION_LIMIT || !validProductLabel(box.label)) return {};
+    strcpy(observation.labels[observation.count++], box.label);
+  }
+  return observation;
+}
+
+void cameraTask(void *) {
+  uint32_t token;
+  while (xQueueReceive(requests, &token, portMAX_DELAY) == pdTRUE) {
+    const CaptureResult result{token, captureObservation()};
+    xQueueOverwrite(results, &result);
+  }
+  vTaskDelete(nullptr);
+}
+}
+
+void startRowVision() {
+  if (!initCamera()) return;
+  pixels = static_cast<uint8_t *>(
+      heap_caps_aligned_alloc(16, FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  requests = xQueueCreate(1, sizeof(uint32_t));
+  results = xQueueCreate(1, sizeof(CaptureResult));
+  if (pixels && requests && results &&
+      xTaskCreate(cameraTask, "shelf-camera", 12288, nullptr, 1, nullptr) == pdPASS) {
+    Serial.printf("SmartShelf FOMO camera ready (%u x %u)\n",
+                  static_cast<unsigned>(MODEL_SIDE), static_cast<unsigned>(MODEL_SIDE));
+    return;
+  }
+  Serial.println("Could not start the camera worker");
+  if (requests) vQueueDelete(requests);
+  if (results) vQueueDelete(results);
+  free(pixels);
+  requests = results = nullptr;
+  pixels = nullptr;
+  esp_camera_deinit();
+}
+
+void pollRowVision(RowController &row, uint32_t now) {
+  CaptureResult completed;
+  if (capturePending && xQueueReceive(results, &completed, 0) == pdTRUE) {
+    capturePending = false;
+    row.finishCapture(completed.token, completed.observation, now);
+  }
+  if (capturePending) return;
+
+  const uint32_t token = row.requestCapture(now);
+  if (!token) return;
+  if (requests && xQueueSend(requests, &token, 0) == pdTRUE) {
+    capturePending = true;
+  } else {
+    row.finishCapture(token, {}, now);
+  }
+}
+#endif

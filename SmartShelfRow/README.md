@@ -1,12 +1,13 @@
 # SmartShelf row firmware
 
-Each row uses a XIAO ESP32-S3 Sense, an HX711 amplifier with a 10 kg load cell, and two buttons. Start by testing one physical row in bench mode. The buttons and scale use real hardware, and you supply camera observations through Arduino Serial Monitor.
+Each row uses a XIAO ESP32-S3 Sense, an HX711 amplifier with a 10 kg load cell, and two buttons. The default build uses the trained SmartShelf camera model. Bench mode lets you check the buttons and scale with simulated camera observations.
 
 ## 1. Install the Arduino tools
 
 1. Install Arduino IDE. In **File → Preferences → Additional Boards Manager URLs**, add `https://espressif.github.io/arduino-esp32/package_esp32_index.json`. [Espressif installation guide](https://docs.espressif.com/projects/arduino-esp32/en/latest/installing.html)
 2. In **Boards Manager**, install **esp32 by Espressif Systems**. SmartShelf was built with version **4.0.0**.
 3. In **Library Manager**, install **HX711 Arduino Library** by Bogdan Necula. Install **PubSubClient** if you plan to enable AWS sync or already have a local `secrets.h`.
+4. For real camera detection, use **Sketch → Include Library → Add .ZIP Library…** to install [ei-smartshelf-1.zip](../SmartShelfTrainedModel/ei-smartshelf-1.zip). It provides `SmartShelf_inferencing.h`.
 
 ## 2. Wire one row
 
@@ -25,14 +26,25 @@ Connect the load cell to the HX711 excitation and signal terminals using the loa
 
 ## 3. Upload and calibrate
 
-1. Open [SmartShelfRow.ino](SmartShelfRow.ino). For this test, set the sketch’s `SMARTSHELF_BENCH` value to `1`. This enables the `vision` commands.
-2. Plug the board in with a USB data cable. In **Tools**, select **XIAO_ESP32S3**, choose its serial port, set **USB Mode** to **Hardware CDC and JTAG**, and set **USB CDC On Boot** to **Enabled**. Click **Upload**.
+1. Open [SmartShelfRow.ino](SmartShelfRow.ino). For real camera testing, keep `SMARTSHELF_BENCH` at `0` in [RowVision.h](RowVision.h). Set it to `1` if you want to use the Serial Monitor `vision` commands.
+2. Plug the board in with a USB data cable. In **Tools**, select **XIAO_ESP32S3**, choose its serial port, set **PSRAM** to **OPI PSRAM**, set **USB Mode** to **Hardware CDC and JTAG**, and set **USB CDC On Boot** to **Enabled**. Click **Upload**.
 3. Open Arduino **Serial Monitor** at **115200 baud**. Select **New Line** as the line ending. If the row already has a product assignment from an earlier test, press **Reset** before calibrating.
 4. With the platform empty and still, send `t`. Wait for `Tare sampled`.
 5. Put a known reference mass on the platform and send its weight in grams. For a **200 g** reference, send `c 200`. Wait for `Calibration saved`.
 6. Try the reference mass at both product positions and compare the readings. Remove it and check for a reading near **0 g**. Calibration is saved across restarts and inventory resets.
 
 ## 4. Test Register and Reset
+
+### With real products
+
+1. Check for `SmartShelf FOMO camera ready (160 x 160)` in Serial Monitor. Frame both product positions at the camera angle used to collect the training images.
+2. Press **Reset** to clear the row, including any earlier bench assignment. Place one trained product (`cake`, `fisherman`, or `nakd`) and press **Register**. Leave the platform still until the row shows the product and count one.
+3. Add a second unit of the same product and check that the count reaches two. Remove them one at a time and check that it falls to one, then zero. At zero, the row keeps its product assignment.
+4. Try a different trained product in the assigned row and check for `misplaced`. With a same-weight swap, allow up to the next 30-second check. Press **Reset** before registering a different product.
+
+To inspect the model’s detections on the original camera image, upload the [CameraWebServer sketch](../CameraWebServer/README.md) and use **Detect once**.
+
+### With simulated detections
 
 Use one or two equal weights, for example two 200 g weights. Enter the `vision` command before each change in weight, then wait for the platform to settle.
 
@@ -52,7 +64,7 @@ Bench defaults are a 2 g stability threshold, a 5 g movement and empty tolerance
 
 1. Deploy the backend using the [AWS stack guide](../cloud/README.md). For each device, attach its active certificate to its matching IoT Thing (`row-1`, `row-2`, or `row-3`) and attach the policy named in the stack’s `RowPolicyName` output.
 2. Set up a local `secrets.h` using [secrets.example.h](secrets.example.h). Set `WIFI_SSID` and `WIFI_PASSWORD` to your **physical 2.4 GHz network**. Set `ROW_ID` to the Thing name and `AWS_IOT_ENDPOINT` to the endpoint hostname. Copy in `AmazonRootCA1.pem`, the device certificate, and the matching private key, including their PEM markers. Keep `secrets.h` local.
-3. Upload the sketch. Keep bench mode enabled to test AWS using the `vision` commands before integrating the camera model.
+3. Upload the sketch. Use camera mode for real shelf observations or bench mode to exercise the AWS connection with `vision` commands.
 4. In the AWS IoT MQTT test client, subscribe to `smartshelf/row-1/#`, substituting your row ID. Press Reset or register a product. The device sends the snapshot on `/events` over MQTT/TLS port `8883`. The backend replies with its revision on `/ack`. Check the dashboard for the resulting state. [AWS MQTT test client guide](https://docs.aws.amazon.com/iot/latest/developerguide/view-mqtt-messages.html)
 
 A build without `secrets.h` runs the local workflow. With AWS enabled, the device saves the latest snapshot and retries it until it receives an acknowledgement.

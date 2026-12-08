@@ -7,8 +7,12 @@
 // 16-byte alignment, including buffers allocated outside the tensor arena.
 // The SDK's ESP-IDF >= 5 path uses heap_caps_calloc without that guarantee.
 // See https://github.com/espressif/esp-nn/issues/7
-// Preserve calloc's zero initialization and compatibility with ei_free/free.
+// Keep large allocations, including the model arena, in PSRAM.
 void *ei_calloc(size_t nitems, size_t size) {
-  return heap_caps_aligned_calloc(16, nitems, size, MALLOC_CAP_DEFAULT);
+  if (size && nitems > SIZE_MAX / size) return nullptr;
+  const uint32_t caps = nitems * size >= 64 * 1024
+                            ? MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
+                            : MALLOC_CAP_DEFAULT;
+  return heap_caps_aligned_calloc(16, nitems, size, caps);
 }
 #endif

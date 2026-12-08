@@ -1,6 +1,6 @@
 # SmartShelf commit sequence
 
-Complete each group in order. Keep each commit independently verifiable. Work through commit 6 with fixture observations while the project owner prepares the Edge Impulse export.
+Complete each group in order. Keep each commit independently verifiable. Fixture observations cover the workflow independently of the Edge Impulse export.
 
 | Done | Commit | Requirements | Deliverable and verification |
 | --- | --- | --- | --- |
@@ -11,7 +11,7 @@ Complete each group in order. Keep each commit independently verifiable. Work th
 | Fixture verified | `feat(aws): store row snapshots and notify on inventory events` | R6–R8 | Add IoT routing, Lambda, DynamoDB, row policies, and SNS. Replay duplicate and pre-Reset updates and verify row isolation and notification behavior. |
 | Fixture verified | `feat(web): display current shelf inventory` | R8 | Add the read-only API and dashboard. Populate three rows with fixture events and verify each row’s assignment, stock, alert, and last sync time. |
 | Simulator run pending | `test(firmware): add Wokwi inventory walkthrough` | R1–R6 | Run the XIAO and HX711 scenario with both buttons and serial observation fixtures. Verify stock moves through 0, 1, 2, 1, and 0, including an equal-weight wrong-product alert. |
-| [ ] | `feat(firmware): integrate supplied Edge Impulse model` | R2–R5 | Connect the supplied model to the observation interface. Test both positions and all three products on one physical row, including a same-weight swap and repeated captures. |
+| XIAO builds verified, physical camera check pending | `feat(firmware): integrate supplied Edge Impulse model` | R2–R5 | Use the supplied int8 FOMO model in the row observation interface and the standalone CameraWebServer sketch. Test both positions and all three products on one physical row, including a same-weight swap and repeated captures. |
 | [ ] | `docs(smartshelf): record three-row commissioning` | R1–R8 | Record provisioning, hardware setup, and field results. Run the acceptance scenarios across all three physical rows, including an offline reset and independent restart. |
 
 ## Verification so far
@@ -19,5 +19,6 @@ Complete each group in order. Keep each commit independently verifiable. Work th
 - The C++ host tests passed for row transitions. Firmware sources also passed syntax checks against stub Arduino interfaces in normal, bench, and MQTT configurations.
 - Python fixtures passed for AWS replay, row isolation, notifications, dashboard authorization, and dashboard snapshots. The dashboard JavaScript passed its syntax check.
 - The AWS template passed `sam validate --lint` for Stockholm (`eu-north-1`). `sam build` produced all three Lambda packages. The local SAM transform produced the expected IoT rule, Lambda invoke permission, DynamoDB stream mapping, and HTTP API.
-- The normal firmware and Wokwi bench firmware compiled for XIAO ESP32-S3 using Espressif Arduino core 4.0.0. The Wokwi circuit pins match the firmware, and the startup log confirmed simulated HX711 readings. The full scenario has passed static validation.
-- Pending checks require an authenticated Wokwi run, a physical bench with the 10 kg load cell, a deployed AWS stack, and the project owner’s model export for real camera observations.
+- The Wokwi bench firmware compiled for XIAO ESP32-S3 using Espressif Arduino core 4.0.0. The Wokwi circuit pins match the firmware, and the startup log confirmed simulated HX711 readings. The full scenario has passed static validation.
+- SmartShelfRow and CameraWebServer compiled for XIAO ESP32-S3 with core 4.0.0, OPI PSRAM, and the installed SmartShelf Arduino export.
+- Pending checks require an authenticated Wokwi run, a physical bench with the 10 kg load cell and the camera, and a deployed AWS stack.

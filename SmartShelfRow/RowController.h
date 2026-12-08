@@ -47,6 +47,7 @@ class RowController {
  private:
   enum class Operation : uint8_t { Idle, Register, Verify };
   void begin(Operation operation, uint32_t now);
+  void expireRegistration(uint32_t now);
   bool weightFresh(uint32_t now) const;
   bool validObservation(const Observation &observation) const;
   void verify(const Observation &observation, uint32_t now);

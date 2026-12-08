@@ -84,12 +84,16 @@ void RowController::reset() {
   feedback_ = Feedback::Cleared;
 }
 
-uint32_t RowController::requestCapture(uint32_t now) {
+void RowController::expireRegistration(uint32_t now) {
   if (operation_ == Operation::Register && now - operationStarted_ >= REGISTER_TIMEOUT_MS) {
     operation_ = Operation::Idle;
     activeToken_ = 0;
     feedback_ = Feedback::RegistrationFailed;
   }
+}
+
+uint32_t RowController::requestCapture(uint32_t now) {
+  expireRegistration(now);
   if (!weightFresh(now)) return 0;
   if (operation_ == Operation::Idle && assigned() &&
       (!hasCheckedWeight_ || now - lastCheck_ >= PERIOD_MS ||
@@ -115,6 +119,7 @@ bool RowController::validObservation(const Observation &observation) const {
 }
 
 void RowController::finishCapture(uint32_t token, const Observation &observation, uint32_t now) {
+  expireRegistration(now);
   if (!token || token != activeToken_) return;
   activeToken_ = 0;
   if (!weightFresh(now) || fabsf(grams_ - captureWeight_) > STABILITY_GRAMS) return;

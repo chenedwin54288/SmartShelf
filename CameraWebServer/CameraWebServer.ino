@@ -7,7 +7,7 @@
   - No automatic capture or inference on page load.
 
   Requires an installed Edge Impulse Arduino export named
-    IoT_AI-driven_Smart_Grocery_Cart_inferencing
+    SmartShelf_inferencing
   and ESP32 Arduino core with esp_camera, WebServer.
 
   Create secrets.h in this folder using the example in README.md.
@@ -18,9 +18,9 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include "esp_camera.h"
-#include "img_converters.h"
+#include "esp_jpeg_dec.h"
 #include "esp_heap_caps.h"
-#include <Fruits_inferencing.h> //RGB
+#include <SmartShelf_inferencing.h>
 #include "edge-impulse-sdk/dsp/image/image.hpp"
 
 #include "secrets.h"
@@ -28,8 +28,8 @@
 #if !defined(EI_CLASSIFIER_SENSOR) || EI_CLASSIFIER_SENSOR != EI_CLASSIFIER_SENSOR_CAMERA
 #error "Please install an Edge Impulse camera model."
 #endif
-#if EI_CLASSIFIER_OBJECT_DETECTION != 1
-#error "This browser overlay sketch expects a FOMO/object-detection model."
+#if EI_CLASSIFIER_OBJECT_DETECTION_LAST_LAYER != EI_CLASSIFIER_LAST_LAYER_FOMO
+#error "This browser overlay sketch expects a FOMO model."
 #endif
 
 // Seeed Studio XIAO ESP32-S3 Sense camera pins (NOT DFRobot DFR1154 pins).
@@ -53,7 +53,7 @@ static constexpr size_t MAX_CACHED_JPEG = 96 * 1024;
 
 // Temporary diagnostics for the inference heap corruption. Disable after
 // successful repeated captures; scanning all PSRAM slows each frame down.
-static constexpr bool HEAP_DIAGNOSTICS = true;
+static constexpr bool HEAP_DIAGNOSTICS = false;
 
 static void checkHeap(const char *stage) {
   if (!HEAP_DIAGNOSTICS) return;
@@ -79,7 +79,6 @@ static int getImageData(size_t offset, size_t length, float *outPtr) {
   if (!classifierRgb || offset > nPixels || length > nPixels - offset) return -1;
   for (size_t i = 0; i < length; i++) {
     size_t j = (offset + i) * 3;
-    // Edge Impulse camera signal pixel format: packed 0xRRGGBB as float.
     outPtr[i] = (uint32_t(classifierRgb[j]) << 16) |
                 (uint32_t(classifierRgb[j + 1]) << 8) |
                  uint32_t(classifierRgb[j + 2]);
@@ -127,7 +126,7 @@ static bool initCamera() {
   cfg.xclk_freq_hz = 20000000;
   cfg.pixel_format = PIXFORMAT_JPEG;
   cfg.frame_size = FRAMESIZE_240X240; // Square: FOMO coords align with view.
-  cfg.jpeg_quality = 12;
+  cfg.jpeg_quality = 20;              // Match the dataset collector.
   cfg.fb_count = 1;                   // Avoid two camera owners/buffers.
   cfg.fb_location = CAMERA_FB_IN_PSRAM;
   cfg.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
@@ -137,9 +136,26 @@ static bool initCamera() {
     Serial.printf("Camera init failed: 0x%x\n", (unsigned)e);
     return false;
   }
-  sensor_t *s = esp_camera_sensor_get();
-  if (s && s->id.PID == OV3660_PID) s->set_vflip(s, 1);
   return true;
+}
+
+static bool decodeFrame(const camera_fb_t &frame, uint8_t *rgb, size_t rgbBytes) {
+  jpeg_dec_handle_t decoder;
+  jpeg_dec_config_t config = DEFAULT_JPEG_DEC_CONFIG();
+  if (jpeg_dec_open(&config, &decoder) != JPEG_ERR_OK) return false;
+
+  jpeg_dec_header_info_t header = {};
+  jpeg_dec_io_t io = {};
+  io.inbuf = frame.buf;
+  io.inbuf_len = static_cast<int>(frame.len);
+  io.outbuf = rgb;
+  int outputSize = 0;
+  const bool decoded = jpeg_dec_parse_header(decoder, &io, &header) == JPEG_ERR_OK &&
+      header.width == frame.width && header.height == frame.height &&
+      jpeg_dec_get_outbuf_len(decoder, &outputSize) == JPEG_ERR_OK &&
+      outputSize == static_cast<int>(rgbBytes) && jpeg_dec_process(decoder, &io) == JPEG_ERR_OK;
+  jpeg_dec_close(decoder);
+  return decoded;
 }
 
 // Capture once, store the matching JPEG for the browser, decode to RGB888,
@@ -152,7 +168,12 @@ static bool detectFrame(String &reply) {
   }
 
   checkHeap("before camera capture");
+  // The single queued frame may have been captured before Detect once was pressed.
   camera_fb_t *fb = esp_camera_fb_get();
+  if (fb) {
+    esp_camera_fb_return(fb);
+    fb = esp_camera_fb_get();
+  }
   if (!fb) {
     reply = errorJson("Camera frame capture failed");
     return false;
@@ -175,14 +196,15 @@ static bool detectFrame(String &reply) {
   ++frameSeq;
 
   const size_t srcBytes = srcW * srcH * 3;
-  uint8_t *rgb = (uint8_t *)heap_caps_malloc(srcBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  uint8_t *rgb = static_cast<uint8_t *>(
+      heap_caps_aligned_alloc(16, srcBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!rgb) {
     esp_camera_fb_return(fb);
     reply = errorJson("Not enough PSRAM for JPEG decoding");
     return false;
   }
 
-  bool decoded = fmt2rgb888(fb->buf, fb->len, fb->format, rgb);
+  const bool decoded = decodeFrame(*fb, rgb, srcBytes);
   checkHeap("after JPEG decoding, before returning frame");
   esp_camera_fb_return(fb); // Never free fb->buf yourself.
   if (!decoded) {

@@ -17,7 +17,7 @@ Track stock on a shelf with three independent rows. Each row has two product pos
 | R7 | Persist the row’s state and pending sync across restart. Apply cloud updates independently for each row and in revision order so that older or duplicate messages cannot undo a later Reset. |
 | R8 | The dashboard shows each row’s product, confirmed count out of two, alert, and last sync time. AWS sends notifications for wrong-product placement and entry into confirmed low stock of one unit or fewer after registration. |
 
-The project owner will train the three-item Edge Impulse model separately. Later integration will use the supplied export and validate it on the shelf. Before then, deterministic observations exercise the row behavior in tests and on the bench.
+The project owner trains the three-item Edge Impulse model separately. The supplied Arduino export provides live camera observations in the row firmware and the CameraWebServer sketch. Deterministic observations exercise the row behavior in host tests and bench mode. Validate camera accuracy on the physical shelf.
 
 ## Acceptance scenarios
 
