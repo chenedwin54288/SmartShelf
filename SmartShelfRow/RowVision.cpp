@@ -1,6 +1,7 @@
 #include "RowVision.h"
 
 #if !SMARTSHELF_BENCH
+#include "RowSync.h"
 #include <Arduino.h>
 #include <SmartShelf_inferencing.h>
 #include "edge-impulse-sdk/dsp/image/image.hpp"
@@ -8,6 +9,7 @@
 #include "esp_heap_caps.h"
 #include "esp_jpeg_dec.h"
 #include <climits>
+#include <cstdlib>
 #include <cstring>
 
 #if EI_CLASSIFIER_SENSOR != EI_CLASSIFIER_SENSOR_CAMERA || \
@@ -36,12 +38,14 @@ static_assert(MODEL_SIDE > 0 && MODEL_SIDE <= FRAME_SIDE &&
 struct CaptureResult {
   uint32_t token;
   Observation observation;
+  RowPhoto photo;
 };
 
 QueueHandle_t requests = nullptr;
 QueueHandle_t results = nullptr;
 bool capturePending = false;
 uint8_t *pixels = nullptr;
+RowPhotoSelector photoSelector;
 
 bool initCamera() {
   if (!psramFound()) {
@@ -111,21 +115,54 @@ bool decodeFrame(const camera_fb_t &frame) {
   return decoded;
 }
 
-Observation captureObservation() {
+camera_fb_t *freshFrame() {
   // With one buffer, the queued image may predate the weight or button trigger.
   camera_fb_t *frame = esp_camera_fb_get();
-  if (!frame) return {};
+  if (!frame) return nullptr;
   esp_camera_fb_return(frame);
-  frame = esp_camera_fb_get();
-  if (!frame) return {};
+  return esp_camera_fb_get();
+}
 
+void copyPhoto(const camera_fb_t &frame, RowPhoto &photo) {
+  if (!photo.capturedAt || frame.format != PIXFORMAT_JPEG || frame.len == 0) return;
+  if (frame.len > PHOTO_JPEG_LIMIT) {
+    photo.error = PhotoError::TooLarge;
+    return;
+  }
+  photo.jpeg = static_cast<uint8_t *>(heap_caps_malloc(frame.len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!photo.jpeg) {
+    photo.error = PhotoError::Memory;
+    return;
+  }
+  memcpy(photo.jpeg, frame.buf, frame.len);
+  photo.jpegSize = frame.len;
+}
+
+Observation captureObservation(RowPhoto &photo) {
+  camera_fb_t *frame = freshFrame();
+  photo.capturedAt = rowPhotoTime();
+  if (!frame) {
+    photo.error = PhotoError::Capture;
+    return {};
+  }
+
+  copyPhoto(*frame, photo);
   const bool decoded = decodeFrame(*frame);
   esp_camera_fb_return(frame);
-  if (!decoded) return {};
+  if (!decoded) {
+    free(photo.jpeg);
+    photo.jpeg = nullptr;
+    photo.jpegSize = 0;
+    photo.error = PhotoError::Decode;
+    return {};
+  }
 
   if (MODEL_SIDE != FRAME_SIDE &&
       ei::image::processing::resize_image(pixels, FRAME_SIDE, FRAME_SIDE,
-                                         pixels, MODEL_SIDE, MODEL_SIDE, 3) != 0) return {};
+                                         pixels, MODEL_SIDE, MODEL_SIDE, 3) != 0) {
+    photo.error = PhotoError::Decode;
+    return {};
+  }
 
   ei::signal_t signal = {};
   signal.total_length = MODEL_PIXELS;
@@ -134,6 +171,7 @@ Observation captureObservation() {
   const EI_IMPULSE_ERROR error = run_classifier(&signal, &result, false);
   if (error != EI_IMPULSE_OK) {
     Serial.printf("FOMO inference failed: %d\n", static_cast<int>(error));
+    photo.error = PhotoError::Inference;
     return {};
   }
 
@@ -151,10 +189,28 @@ Observation captureObservation() {
 void cameraTask(void *) {
   uint32_t token;
   while (xQueueReceive(requests, &token, portMAX_DELAY) == pdTRUE) {
-    const CaptureResult result{token, captureObservation()};
-    xQueueOverwrite(results, &result);
+    CaptureResult result{token, {}, {}};
+    result.observation = captureObservation(result.photo);
+    xQueueSend(results, &result, portMAX_DELAY);
   }
   vTaskDelete(nullptr);
+}
+
+void finishRowCapture(RowController &row, CaptureResult &result, uint32_t now) {
+  const RowState before = row.state();
+  const auto outcome = row.finishCapture(result.token, result.observation, now);
+  auto &photo = result.photo;
+  if (photo.capturedAt) {
+    const auto &after = row.state();
+    photo.reasons = photoSelector.select(outcome, before, after, photo.error, now);
+    if (photo.reasons) {
+      photo.revision = after.revision;
+      photo.alert = after.alert;
+      offerRowPhoto(photo);
+      return;
+    }
+  }
+  free(photo.jpeg);
 }
 }
 
@@ -183,7 +239,7 @@ void pollRowVision(RowController &row, uint32_t now) {
   CaptureResult completed;
   if (capturePending && xQueueReceive(results, &completed, 0) == pdTRUE) {
     capturePending = false;
-    row.finishCapture(completed.token, completed.observation, now);
+    finishRowCapture(row, completed, now);
   }
   if (capturePending) return;
 
@@ -192,7 +248,10 @@ void pollRowVision(RowController &row, uint32_t now) {
   if (requests && xQueueSend(requests, &token, 0) == pdTRUE) {
     capturePending = true;
   } else {
-    row.finishCapture(token, {}, now);
+    CaptureResult unavailable{token, {}, {}};
+    unavailable.photo.capturedAt = rowPhotoTime();
+    unavailable.photo.error = PhotoError::Capture;
+    finishRowCapture(row, unavailable, now);
   }
 }
 #endif

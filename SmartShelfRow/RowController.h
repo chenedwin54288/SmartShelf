@@ -5,6 +5,7 @@
 constexpr uint8_t ROW_CAPACITY = 2;
 constexpr uint8_t PRODUCT_LABEL_SIZE = 32;
 constexpr uint8_t OBSERVATION_LIMIT = 3;
+constexpr uint32_t ROW_VERIFICATION_INTERVAL_MS = 30000;
 
 /*
 None: No alert
@@ -15,6 +16,7 @@ Misplaced: The camera detected a different product from the one registered for t
 ReviewRequired: The system requires manual review of the detected product.
 */
 enum class Alert : uint8_t { None, Misplaced, ReviewRequired };
+enum class CaptureOutcome : uint8_t { Discarded, RetryPending, Registration, Verification };
 enum class Feedback : uint8_t {
   None, Registered, RegistrationFailed, ResetFirst, ScaleUnavailable, Cleared
 };
@@ -49,7 +51,7 @@ class RowController {
   // Returns zero until a stable capture can start. Submit the observation
   // with this token after polling any pending button and weight input.
   uint32_t requestCapture(uint32_t now);
-  void finishCapture(uint32_t token, const Observation &observation, uint32_t now);
+  CaptureOutcome finishCapture(uint32_t token, const Observation &observation, uint32_t now);
   Feedback takeFeedback();
 
  private:

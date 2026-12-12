@@ -7,7 +7,6 @@ namespace {
 constexpr uint32_t STABLE_MS = 500;
 constexpr uint32_t HANDS_OFF_MS = 500;
 constexpr uint32_t WEIGHT_FRESH_MS = 500;
-constexpr uint32_t PERIOD_MS = 30000;
 constexpr uint32_t RETRY_MS = 1000;
 constexpr uint32_t REGISTER_TIMEOUT_MS = 15000;
 constexpr float STABILITY_GRAMS = 2.0f;
@@ -96,7 +95,7 @@ uint32_t RowController::requestCapture(uint32_t now) {
   expireRegistration(now);
   if (!weightFresh(now)) return 0;
   if (operation_ == Operation::Idle && assigned() &&
-      (!hasCheckedWeight_ || now - lastCheck_ >= PERIOD_MS ||
+      (!hasCheckedWeight_ || now - lastCheck_ >= ROW_VERIFICATION_INTERVAL_MS ||
        fabsf(grams_ - checkedWeight_) >= CHANGE_GRAMS)) {
     begin(Operation::Verify, now);
   }
@@ -118,13 +117,23 @@ bool RowController::validObservation(const Observation &observation) const {
   return true;
 }
 
-void RowController::finishCapture(uint32_t token, const Observation &observation, uint32_t now) {
+CaptureOutcome RowController::finishCapture(uint32_t token, const Observation &observation,
+                                            uint32_t now) {
   expireRegistration(now);
-  if (!token || token != activeToken_) return;
+  if (!token || token != activeToken_) return CaptureOutcome::Discarded;
   activeToken_ = 0;
-  if (!weightFresh(now) || fabsf(grams_ - captureWeight_) > STABILITY_GRAMS) return;
-  if (operation_ == Operation::Register) finishRegistration(observation);
-  else if (operation_ == Operation::Verify) verify(observation, now);
+  if (!weightFresh(now) || fabsf(grams_ - captureWeight_) > STABILITY_GRAMS) {
+    return CaptureOutcome::Discarded;
+  }
+  if (operation_ == Operation::Register) {
+    finishRegistration(observation);
+    return CaptureOutcome::Registration;
+  }
+  if (operation_ == Operation::Verify) {
+    verify(observation, now);
+    return operation_ == Operation::Idle ? CaptureOutcome::Verification : CaptureOutcome::RetryPending;
+  }
+  return CaptureOutcome::Discarded;
 }
 
 void RowController::finishRegistration(const Observation &observation) {
