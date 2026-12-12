@@ -178,26 +178,28 @@ uint32_t RowController::requestCapture(uint32_t now) {
   return activeToken_;
 }
 
-void RowController::finishCapture(uint32_t token, const Observation &observation, uint32_t now) {
+CaptureOutcome RowController::finishCapture(uint32_t token, const Observation &observation,
+                                            uint32_t now) {
   expireRegistration(now);
-  if (!token || token != activeToken_) return;
+  if (!token || token != activeToken_) return CaptureOutcome::Discarded;
   activeToken_ = 0;
   if (strategy().usesScale && (!weightFresh(now) || fabsf(grams_ - captureWeight_) > STABILITY_GRAMS)) {
     if (operation_ == Operation::Verify) cancelOperation();
-    return;
+    return CaptureOutcome::Discarded;
   }
   if (operation_ == Operation::Register) {
     const bool single = observation.available && observation.count == 1;
     finishRegistration(single ? observation.labels[0] : nullptr, now);
-    return;
+    return CaptureOutcome::Registration;
   }
   const Decision decision = strategy().evaluate(state_, captureWeight_, observation);
   if (decision.alert == Alert::ReviewRequired && !retried_) {
     retryStarted_ = now;
     retried_ = true;
-    return;
+    return CaptureOutcome::RetryPending;
   }
   completeCheck(now, decision);
+  return CaptureOutcome::Verification;
 }
 
 void RowController::finishRegistration(const char *label, uint32_t now) {

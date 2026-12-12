@@ -82,7 +82,7 @@ C stays awake while unassigned, paused, awaiting a fresh stable weight or saving
 3. Add a second unit of the same product and check that the count reaches two. Remove them one at a time and check that it falls to one, then zero. At zero, the row keeps its product assignment.
 4. Try a different trained product in the assigned row and check for `misplaced`. Start from a confirmed empty row. Send `reset` before registering a different product.
 
-To inspect the model’s detections on the original camera image, upload the [CameraWebServer sketch](../CameraWebServer/README.md) and use **Detect once**.
+Check the AWS dashboard for photos from the row’s stock checks. To inspect detection boxes and confidence scores, use **Detect once** in the standalone [CameraWebServer sketch](../CameraWebServer/README.md).
 
 ### Weight thresholds
 
@@ -100,7 +100,17 @@ These thresholds apply to the scale-based modes on the physical shelf and the Wo
 
 Open the dashboard in your browser and sign in as `viewer` with the `DashboardPassword` set during deployment. [Open the SmartShelf dashboard](https://vhg7e08dk7.execute-api.eu-north-1.amazonaws.com/)
 
-The page shows the assigned product, confirmed count, alert, and last cloud update for each row. It refreshes automatically every 30 seconds. For another deployment, use that stack’s `DashboardUrl`. [Find your dashboard URL](../cloud/README.md#5-open-the-dashboard)
+The page shows each row’s assigned product, confirmed count, alert, last cloud update, and latest photo. Open **Last 24 hours** to select an earlier capture. Each entry shows when the device took it and why. If a camera error leaves an entry without an image, the row can still show an earlier photo with its original capture time.
+
+**Deploy the [updated AWS stack](../cloud/README.md#row-photos-and-retention) before flashing a board that has AWS credentials.** The device needs permission to publish to its own photo topic. The dashboard refreshes every 30 seconds.
+
+The physical camera shares the JPEG it already used for inference after clock synchronization. The first completed verification qualifies, then the next existing verification at least 30 seconds later. A new misplaced, review, low-stock or camera-error event can qualify sooner. One frame can carry multiple reasons. A discarded frame or a first attempt awaiting a retry never creates a history entry.
+
+- A selects photos from its regular scans.
+- B and C select photos from weight-triggered checks. The photo interval never initiates AI or wakes C. C retains the selection time across sleep and gives pending uploads the existing six-second network grace period.
+- D, the Wokwi simulator and builds without AWS credentials send no photos. Earlier entries remain visible until expiry.
+
+For a quick check in B, start with an assigned empty row and place a different trained product on it. Look for **Wrong product detected** in **Last 24 hours**. For another deployment, use that stack’s `DashboardUrl`. [Find your dashboard URL](../cloud/README.md#5-open-the-dashboard)
 
 ## Fusion state machine
 
@@ -136,10 +146,8 @@ A build without `secrets.h` runs the local workflow. With AWS enabled, the devic
 
 ## Local tests
 
-From the repository root, run these checks with a C++17 compiler. The second test drives the five events above, including simulated cold starts of the main CPU on C wakes. Zero-latency mock observations exercise the controller. Physical inference latency, wake timing, Wi-Fi delivery and current draw need bench measurements.
+From the repository root, use a C++17 compiler and Python 3 to run the controller, four-mode experiment, photo-selection and cloud tests. The experiment simulates the five events above and C waking from sleep. Physical inference latency, wake timing, Wi-Fi delivery and current draw need bench measurements.
 
 ```sh
-for test in row_controller row_experiments; do
-  c++ -std=c++17 -Wall -Wextra -Werror "tests/$test.cpp" SmartShelfRow/RowController.cpp SmartShelfRow/RowStrategy.cpp -o "/tmp/$test" && "/tmp/$test" || exit 1
-done
+bash tools/test.sh
 ```

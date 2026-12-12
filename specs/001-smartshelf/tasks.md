@@ -22,3 +22,21 @@ Complete each group in order. Keep each commit independently verifiable. Fixture
 - The Wokwi bench firmware compiled for XIAO ESP32-S3 using Espressif Arduino core 4.0.0. The Wokwi circuit pins match the firmware, and the startup log confirmed simulated HX711 readings. The full scenario has passed static validation.
 - SmartShelfRow and CameraWebServer compiled for XIAO ESP32-S3 with core 4.0.0, OPI PSRAM, and the installed SmartShelf Arduino export.
 - Pending checks require an authenticated Wokwi run, a physical bench with the 10 kg load cell and the camera, and a deployed AWS stack.
+
+## Row photo history checkpoints
+
+Use `feature/row-photo-history` from the original `main` at `e37c880`. At each checkpoint, show the project owner the diff and verification results and agree on the commit before starting the next group. Confirm AWS deployment before the physical pilot.
+
+| Status | Suggested commit | Deliverable and verification |
+| --- | --- | --- |
+| Committed | `docs(spec): define row photo history` | Archived the experiment and restored the original baseline. Defined R9–R12 and the photo interface. Validated the draw.io pages, photo workflow connectors, and SDD links. The existing C++ row-controller tests and five Python cloud tests passed. |
+| Committed | `feat(firmware): publish row verification photos` | Reused the stock-check frame and existing MQTT connection. Host tests passed for periodic and alert selection, invalidated captures, pending upload priority, metadata, and inventory. Both the XIAO ESP32-S3 release and Wokwi bench built with ESP32 core 4.0.0. Verify the uploaded JPEG against the physical shelf during the pilot. |
+| Committed | `feat(aws): store row photos for 24 hours` | Added the IoT rule, private photo table, authenticated read routes, and scheduled purge. All 13 cloud tests passed, including duplicate uploads, row isolation, error-only records, and the expiry boundary. SAM validation and build passed with artifacts in a temporary directory. |
+| In review | `feat(dashboard): show row photo history` | Added per-row photo panels and history. Chromium fixtures verified photo selection, pagination, errors, expiry, and the mobile layout. The physical pilot still needs deployment, periodic and alert captures from a real row, and verification of expired image deletion. |
+
+### Integration with `power-consumption`
+
+- Merged the four photo-history commits through `9f5a593`. Photo selection uses the frames that A, B and C already request. D remains camera-free during monitoring.
+- The simulated 130-second sequence preserved 130, 5, 5 and 0 automatic camera requests in A through D. With a synchronized clock, 5, 3, 3 and 0 frames qualified for periodic uploads respectively. Alert reasons can share a frame.
+- All three C++ suites and 13 Python tests passed. A local MQTT fixture exercised C's sleep delay, the timeout, a failed write and delivery of a 56 KiB test payload to the cloud decoder. The XIAO build with placeholder AWS settings and the Wokwi build compiled. SAM lint and build passed. Desktop and mobile dashboard fixtures covered selection, pagination, camera errors and expiry.
+- Live delivery, expiry cleanup in AWS and measurements on the physical shelf still need a deployed stack and the updated firmware.

@@ -154,6 +154,10 @@ Before formal trials, check for platform contact, verify the empty reading and c
 
 ## Optional AWS sync
 
+**Deploy the [updated AWS stack](cloud/README.md#row-photos-and-retention) before flashing with AWS enabled.** The firmware can now publish the same JPEG used for inference to `smartshelf/<row-id>/photos`. The dashboard shows the latest photo and a **Last 24 hours** history for each row. See [photo selection by mode](SmartShelfRow/README.md#6-open-the-aws-dashboard).
+
+The 30-second photo interval selects existing checks. B and C remain event-triggered, and D sends no pictures. C retains photo timing across wakes and gives a queued photo the existing network grace period before sleeping. Photo delivery is best effort. Use the same AWS settings for every trial and record whether photo uploads were enabled when comparing energy use.
+
 The [AWS SAM template](cloud/template.yaml) and [backend source](cloud/src) implement MQTT ingestion, revision acknowledgements, storage, alerts and a dashboard. No deployment or private credentials are included.
 
 For a provisioned deployment, copy [secrets.example.h](SmartShelfRow/secrets.example.h) to `SmartShelfRow/secrets.h` locally. Supply the Wi-Fi details, IoT endpoint hostname, matching Thing name (`row-1` through `row-3`), root CA, device certificate and private key. Keep this file and builds made with it private.

@@ -1,4 +1,5 @@
 #include "../SmartShelfRow/RowController.h"
+#include "../SmartShelfRow/RowPhoto.h"
 
 #include <cassert>
 #include <cstring>
@@ -22,7 +23,11 @@ void registration() {
   assert(!row.requestCapture(400));
   const auto token = row.requestCapture(500);
   assert(token);
-  row.finishCapture(token, frame("cake"), 500);
+  const RowState before = row.state();
+  const auto outcome = row.finishCapture(token, frame("cake"), 500);
+  assert(outcome == CaptureOutcome::Registration);
+  RowPhotoSelector photos;
+  assert(photos.select(outcome, before, row.state(), PhotoError::None, 500) == PhotoLowStock);
   assert(row.takeFeedback() == Feedback::Registered);
   assert(row.cameraChecks() == 0);
   assert(!std::strcmp(row.state().product, "cake"));
@@ -50,13 +55,43 @@ void switchDuringCapture() {
   assert(pending);
 
   row.selectMode(RowMode::Weight);
-  row.finishCapture(pending, frame(nullptr), 1100);
+  const RowState before = row.state();
+  const auto outcome = row.finishCapture(pending, frame(nullptr), 1100);
+  assert(outcome == CaptureOutcome::Discarded);
+  RowPhotoSelector photos;
+  assert(!photos.select(outcome, before, row.state(), PhotoError::Capture, 1100));
   assert(row.state().count == 1);  // Ignore A's late frame.
   for (uint32_t t = 1100; t <= 2100; t += 100) row.sampleWeight(0, t);
   assert(row.state().count == 1);  // D is still paused.
   assert(row.start(2100));
   row.sampleWeight(0, 2200);
   assert(row.state().count == 0);
+}
+
+void photoAfterRetry(RowMode mode) {
+  RowController row;
+  row.restore({"cake", 200, 2});
+  row.selectMode(mode);
+  assert(row.start(0));
+  RowPhotoSelector photos;
+  for (uint32_t t = 0; t <= 1000; t += 100) row.sampleWeight(200, t);
+  const auto token = row.requestCapture(1000);
+  assert(token);
+  const RowState full = row.state();
+  const auto first = row.finishCapture(token, {}, 1000);
+  assert(first == CaptureOutcome::RetryPending);
+  assert(!photos.select(first, full, row.state(), PhotoError::Capture, 1000));
+  assert(!row.readyForSleep(1000));
+
+  // A successful retry yields one photo with both reasons, no transient error.
+  for (uint32_t t = 1100; t <= 2000; t += 100) row.sampleWeight(200, t);
+  const auto retry = row.requestCapture(2000);
+  assert(retry && retry != token);
+  const auto final = row.finishCapture(retry, frame("cake"), 2000);
+  assert(final == CaptureOutcome::Verification);
+  assert(photos.select(final, full, row.state(), PhotoError::None, 2000) ==
+         (PhotoPeriodic | PhotoLowStock));
+  assert(row.readyForSleep(2000) == (mode == RowMode::LowPower));
 }
 
 void experiment(RowMode mode) {
@@ -77,6 +112,9 @@ void experiment(RowMode mode) {
   };
   constexpr size_t sceneCount = sizeof(scenes) / sizeof(scenes[0]);
   unsigned captures = 0;
+  RowPhotoSelector photos;
+  unsigned periodicPhotos = 0;
+  unsigned misplacedPhotos = 0;
   for (size_t i = 0; i < sceneCount; ++i) {
     const auto &scene = scenes[i];
     const uint32_t from = scene.second * 1000;
@@ -102,7 +140,12 @@ void experiment(RowMode mode) {
       if (token) {
         ++captures;
         if (mode != RowMode::Vision) assert(i > 0 && t == from + 1000);
-        row.finishCapture(token, frame(scene.item), now);
+        const RowState before = row.state();
+        const auto outcome = row.finishCapture(token, frame(scene.item), now);
+        assert(outcome == CaptureOutcome::Verification);
+        const auto reasons = photos.select(outcome, before, row.state(), PhotoError::None, t);
+        if (reasons & PhotoPeriodic) ++periodicPhotos;
+        if (reasons & PhotoMisplaced) ++misplacedPhotos;
       }
       if (t == from + 1000 || t == through) {
         // Weight alone cannot distinguish the equal-mass wrong product.
@@ -119,6 +162,12 @@ void experiment(RowMode mode) {
     else if (mode == RowMode::Weight) assert(captures == 0);
     else assert(captures == i);  // Exactly one per change, including after wake.
   }
+  assert(misplacedPhotos == (mode == RowMode::Weight ? 0u : 1u));
+  // Thirty-second photo eligibility never schedules another inference.
+  if (mode == RowMode::Vision) assert(periodicPhotos == 5);  // 1, 31, 61, 91, 121 s.
+  // C retains selection history across wakes even though each wake restarts millis().
+  if (mode == RowMode::Fusion || mode == RowMode::LowPower) assert(periodicPhotos == 3);  // 32, 62, 92 s.
+  if (mode == RowMode::Weight) assert(periodicPhotos == 0);
 }
 }
 
@@ -130,6 +179,7 @@ int main() {
   for (auto mode : {RowMode::Vision, RowMode::Fusion, RowMode::LowPower, RowMode::Weight}) {
     assert(parseMode(static_cast<char>(mode), parsed) && parsed == mode);
     assert(parseMode(static_cast<char>(mode) + ('a' - 'A'), parsed) && parsed == mode);
+    if (mode != RowMode::Weight) photoAfterRetry(mode);
     experiment(mode);
   }
 }

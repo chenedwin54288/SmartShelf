@@ -109,7 +109,7 @@ aws cloudformation describe-stacks --stack-name smartshelf --region eu-north-1 \
   --query 'Stacks[0].Outputs[?OutputKey==`DashboardUrl`].OutputValue | [0]' --output text
 ```
 
-Sign in as `viewer` and enter the password you set as `DashboardPassword`. The page refreshes every 30 seconds.
+Sign in as `viewer` and enter the password you set as `DashboardPassword`. The page refreshes every 30 seconds. Open **Last 24 hours** on a row card to select an older image, see its capture time, and read the reason for the upload.
 
 ## How the AWS stack works
 
@@ -147,6 +147,19 @@ When inventory changes, the device saves its latest row snapshot locally and pub
 The IoT rule routes `smartshelf/+/events` to the ingest Lambda. The Lambda validates the snapshot and checks that its `row_id` agrees with the topic. DynamoDB applies only newer revisions and writes the current row and a history entry in one transaction.
 
 After a write succeeds or DynamoDB confirms the revision is already stored or superseded, the Lambda publishes the incoming revision as decimal text on `smartshelf/<row_id>/ack`. For the example above, the reply is `7` on `smartshelf/row-1/ack`. The board retries until it receives an acknowledgement for the revision it sent. Duplicate messages leave the current row and history intact. If inventory changes several times while the device is offline, it sends the latest snapshot when it reconnects.
+
+### Row photos and retention
+
+Deploy the updated stack before flashing photo-enabled firmware so the Thing policy permits the device to publish to `smartshelf/<row_id>/photos`. The ESP32 uses its existing MQTT connection to send the capture metadata and the JPEG used for inference. An IoT rule passes the binary payload to the photo ingest Lambda, which stores the capture in a dedicated DynamoDB table. The topic identifies the row, and a duplicate delivery preserves the original record. [AWS IoT Core binary payloads](https://docs.aws.amazon.com/iot/latest/developerguide/binary-payloads.html)
+
+| Route | Response |
+| --- | --- |
+| `GET /rows/{row_id}/photos` | Up to 20 captures, newest first. Use `next_cursor` as the next request’s `cursor` query parameter. Each entry includes its photo key, capture and expiry times, reasons, and image availability. |
+| `GET /rows/{row_id}/photos/{photo_key}/image` | The matching JPEG for an unexpired capture. |
+
+Both routes use the dashboard’s `viewer` login. A capture expires 24 hours after the ESP32 took it. The API stops serving it at expiry, even if the scheduled deletion has yet to run. A cleanup Lambda runs every minute to delete expired records and retries pending deletions in later runs. DynamoDB TTL provides a fallback. [EventBridge Scheduler in AWS SAM](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/using-eventbridge-scheduler.html), [DynamoDB TTL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html)
+
+To verify a deployed row, register a product in mode B, start monitoring and remove it. Let the scale settle for the first weight-triggered check. Compare the image and capture time with the physical shelf. Trigger a wrong-product alert and open the matching entry in **Last 24 hours**. Save a capture’s key for the retention check and verify that its image route returns `404` at expiry and the scheduled cleanup removes the DynamoDB record.
 
 ### Email alerts and dashboard reads
 

@@ -25,7 +25,7 @@ class RowController {
   // Submit observations only with the returned nonzero token. Read buttons
   // and scale first so an old frame can never undo a reset or mode change.
   uint32_t requestCapture(uint32_t now);
-  void finishCapture(uint32_t token, const Observation &observation, uint32_t now);
+  CaptureOutcome finishCapture(uint32_t token, const Observation &observation, uint32_t now);
   Feedback takeFeedback();
 
  private:

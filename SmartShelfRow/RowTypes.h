@@ -15,6 +15,7 @@ Misplaced: The camera detected a different product from the one registered for t
 ReviewRequired: The system requires manual review of the detected product.
 */
 enum class Alert : uint8_t { None, Misplaced, ReviewRequired };
+enum class CaptureOutcome : uint8_t { Discarded, RetryPending, Registration, Verification };
 enum class Feedback : uint8_t {
   None, Registered, RegistrationFailed, ResetFirst, ScaleUnavailable, Cleared, InvalidLabel, MissingUnitWeight
 };

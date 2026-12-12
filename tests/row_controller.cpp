@@ -78,7 +78,7 @@ int main() {
   const auto moving = row.requestCapture(70800);
   assert(moving);
   row.sampleWeight(210, 70900);
-  row.finishCapture(moving, seen({"Apple"}), 70900);
+  assert(row.finishCapture(moving, seen({"Apple"}), 70900) == CaptureOutcome::Discarded);
   assert(row.state().count == 0);
 
   feed(row, 200, 71000, 72000);
@@ -86,7 +86,7 @@ int main() {
   assert(resetting);
   const auto oldRevision = row.state().revision;
   row.reset();
-  row.finishCapture(resetting, seen({"Apple"}), 72000);
+  assert(row.finishCapture(resetting, seen({"Apple"}), 72000) == CaptureOutcome::Discarded);
   assert(!row.assigned() && row.state().count == 0 && row.state().revision == oldRevision + 1);
 
   RowController reboot;
@@ -142,7 +142,18 @@ int main() {
   const auto inProgress = slowCamera.requestCapture(1000);
   assert(inProgress);
   feed(slowCamera, 200, 1100, 16000);
-  slowCamera.finishCapture(inProgress, seen({"cake"}), 16000);
+  assert(slowCamera.finishCapture(inProgress, seen({"cake"}), 16000) == CaptureOutcome::Discarded);
   assert(!slowCamera.assigned());
   assert(slowCamera.takeFeedback() == Feedback::RegistrationFailed);
+
+  slowCamera.registerItem(16000);
+  auto token = slowCamera.requestCapture(16000);
+  assert(slowCamera.finishCapture(token, seen({"cake"}), 16000) == CaptureOutcome::Registration);
+  feed(slowCamera, 400, 16100, 17100);
+  token = slowCamera.requestCapture(17100);
+  assert(slowCamera.finishCapture(token, {}, 17100) == CaptureOutcome::RetryPending);
+  feed(slowCamera, 400, 17200, 18100);
+  token = slowCamera.requestCapture(18100);
+  assert(slowCamera.finishCapture(token, {}, 18100) == CaptureOutcome::Verification);
+  assert(slowCamera.state().alert == Alert::ReviewRequired && slowCamera.state().count == 1);
 }

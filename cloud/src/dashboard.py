@@ -4,10 +4,14 @@ import hmac
 import json
 import os
 from pathlib import Path
+from time import time
 
 from inventory import CURRENT, ROW_IDS, aws_client, decode, encode
+from photos import get_image, list_photos, valid_photo_key
 
 PAGE = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
+PHOTO_HISTORY_ROUTE = "GET /rows/{row_id}/photos"
+PHOTO_IMAGE_ROUTE = "GET /rows/{row_id}/photos/{photo_key}/image"
 
 
 def authorized(event):
@@ -57,6 +61,32 @@ def get_rows(db, table):
     return rows
 
 
+def photo_response(event):
+    params = event.get("pathParameters") or {}
+    row_id = params.get("row_id")
+    if row_id not in ROW_IDS:
+        return response(404, "Row not found.")
+
+    now = int(time())
+    if event["routeKey"] == PHOTO_HISTORY_ROUTE:
+        cursor = (event.get("queryStringParameters") or {}).get("cursor")
+        if cursor is not None and not valid_photo_key(cursor):
+            return response(400, "Invalid photo history cursor.")
+        entries, next_cursor = list_photos(aws_client("dynamodb"), os.environ["PHOTO_TABLE"],
+                                          row_id, now, cursor)
+        body = {"photos": entries, "next_cursor": next_cursor, "server_time": now}
+        return response(200, json.dumps(body), "application/json")
+
+    photo_key = params.get("photo_key")
+    if valid_photo_key(photo_key):
+        jpeg = get_image(aws_client("dynamodb"), os.environ["PHOTO_TABLE"], row_id, photo_key, now)
+        if jpeg is not None:
+            result = response(200, base64.b64encode(jpeg).decode("ascii"), "image/jpeg")
+            result["isBase64Encoded"] = True
+            return result
+    return response(404, "Photo not found.")
+
+
 def handler(event, _context):
     if not authorized(event):
         return response(401, "Sign in to view SmartShelf.", extra_headers={
@@ -67,4 +97,6 @@ def handler(event, _context):
     if event["routeKey"] == "GET /rows":
         rows = get_rows(aws_client("dynamodb"), os.environ["INVENTORY_TABLE"])
         return response(200, json.dumps({"rows": rows}), "application/json")
+    if event["routeKey"] in (PHOTO_HISTORY_ROUTE, PHOTO_IMAGE_ROUTE):
+        return photo_response(event)
     return response(404, "Page not found.")

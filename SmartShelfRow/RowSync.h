@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RowController.h"
+#include "RowPhoto.h"
 
 // Called from the sketch only. Offer the latest durable revision on every boot.
 bool startRowSync();
@@ -11,3 +11,7 @@ void offerSnapshot(const RowState &state);
 bool prepareRowSyncForSleep();
 // Cancel a pending or completed stop even if the inventory did not change.
 void resumeRowSync();
+
+uint32_t rowPhotoTime();
+// Takes ownership of the JPEG, including when the event is dropped.
+void offerRowPhoto(const RowPhoto &photo);
