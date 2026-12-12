@@ -1,2 +1,9 @@
 # Local AWS IoT device certificates and private keys.
 /smartshelf-certs.*/
+
+# Local builds and provisioned device settings.
+/build/
+**/secrets.h
+**/__pycache__/
+*.pyc
+.DS_Store

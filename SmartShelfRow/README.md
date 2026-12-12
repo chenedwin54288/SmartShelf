@@ -1,5 +1,7 @@
 # SmartShelf row firmware
 
+[Four-mode implementation, power experiment and hardware observations](../POWER-CONSUMPTION.md)
+
 Each row uses a XIAO ESP32-S3 Sense, an HX711 amplifier with a 10 kg load cell, and two buttons. The default build uses the trained SmartShelf camera model. For the simulator build, serial commands, and test walkthrough, see the [Wokwi guide](../SmartShelfWokwi/README.md).
 
 ## 1. Install the Arduino tools
@@ -33,36 +35,74 @@ Connect the load cell to the HX711 excitation and signal terminals using the loa
 5. Put a known reference mass on the platform and send its weight in grams. For a **200 g** reference, send `c 200`. Wait for `Calibration saved`.
 6. Try the reference mass at both product positions and compare the readings. Remove it and check for a reading near **0 g**. Calibration is saved across restarts and inventory resets.
 
-## 4. Test Register and Reset
+## 4. Choose a mode in Serial Monitor
 
-### With real products
+One upload includes all four [strategies](RowStrategy.cpp). Send one command per line at **115200 baud** with **New Line** selected. A new board starts in **B**. Sending a mode command saves the choice, pauses monitoring and preserves the calibration and product assignment. Send `start` when ready.
 
-1. Check for `SmartShelf FOMO camera ready (160 x 160)` in Serial Monitor. Frame both product positions at the camera angle used to collect the training images.
-2. Press **Reset** to clear the row, including any earlier bench assignment. Place one trained product (`cake`, `fisherman`, or `nakd`) and press **Register**. Leave the platform still until the row shows the product and count one.
+| Command | Mode | HX711 | Camera and AI | Processor and Wi-Fi with AWS enabled |
+| --- | --- | --- | --- | --- |
+| `mode a` | Vision only | Powered down | Active. Check 1 s after the previous check finishes | Awake, connected |
+| `mode b` | Sensor fusion | Active | Active. Check after a stable weight change | Awake, connected |
+| `mode c` | Low-power fusion | ULP samples during sleep | Software standby in sleep. Check after confirming the weight change on the main CPU | Deep sleep between events, reconnect on wake |
+| `mode d` | Weight only | Active | Software standby. No inference | Awake, connected |
+
+**B and C have no periodic AI checks.** A manual registration is a separate camera request. For each weight event, the controller can retry one unclear result after 1 s. A stable reading with no change never schedules another check, even during an alert. An equal-weight swap with no settled intermediate change is invisible to both modes. For the wrong-product test, remove the correct item and wait for the empty row to be confirmed before adding the wrong one.
+
+| Command | Effect |
+| --- | --- |
+| `help`, `status` | Show commands or the mode, sensors, inventory and number of automatic camera requests. The counter includes retries, excludes registration, survives C sleep and resets on mode selection or cold boot. |
+| `start`, `stop` | Run or pause monitoring. Stop cancels pending decisions and keeps the controls awake. Calibration and manual registration are available while paused. |
+| `register` | Same as Register on an unassigned row. In A, one detection registers a camera-only product with no unit weight. In B/C, one detection plus a stable weight saves both. In D, the button or plain command records the unit weight under `weight-only`. |
+| `register cake` | D only. Supply the product name yourself and place exactly one unit on the scale. |
+| `reset` | Clear assignment, count, unit weight and alerts, keeping scale calibration and selected mode. The row Reset button does the same. |
+| `t`, `c 200` | Tare and calibrate with 200 g, or substitute the known mass. Available in B/C/D on an unassigned row. |
+
+D rounds the measured mass to a unit count and checks the tolerance below. An implausible mass keeps the previous count and raises `review_required`. A same-weight substitute is counted as the assigned item. D briefly initializes the camera to put it into standby. If standby is unverified, check the camera before using a power measurement.
+
+### Prepare the same row for all four trials
+
+1. Select `mode b`. Calibrate if needed. With one correct item on the shelf, send `register` and wait for count 1. If you already have a valid assignment with unit weight, reuse it.
+2. Send `start`, remove the item, and wait for count 0 with the product still assigned. Keep this assignment between runs. An assignment made from scratch in A has no unit weight. Use `reset` and register in B before a scale-based trial in that case.
+3. Send the desired mode command, then `start`. Check that the initial shelf is empty and stable. In C let the row enter sleep. Start the external power recording after setup so you can compare idle power across runs.
+4. Leave the shelf empty for 30 s. At 31 s place the correct item, at 46 s remove it, at 61 s place a wrong product, at 76 s remove it, and at 91 s place the correct item again. These are operator actions. Firmware decisions have no knowledge of the schedule.
+5. After recording, send `stop` while awake or follow the wake instructions below for C. Remove the final item and let the row confirm zero in a running mode before the next trial. Use the same camera framing, products, network and measurement window each time.
+
+### Waking C and changing modes
+
+C stays awake while unassigned, paused, awaiting a fresh stable weight or saving an update. The [ULP program](RowUlp.cpp) reads HX711 channel A at gain 128 approximately every 125 ms. Three consecutive readings at least 5 g from the saved baseline in the same direction wake the CPU. It waits for the scale to settle and compares against the last **observed** mass, including a misplaced item. A brief disturbance that has gone away causes no inference. After 16 missing or invalid conversions the row wakes paused for troubleshooting. Check the wiring and send `start`.
+
+[USB disconnects during deep sleep](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/usb-serial-jtag-console.html#deep-sleep). The firmware expects **Register** on D3 to wake and pause, and **Reset** on D4 to clear the assignment. **Verify the wiring first.** On the demo shelf, the button identified as Register produced `Row reset`. Until the cause is resolved, power-cycle that board once C is asleep, reopen Serial Monitor and send `status` or choose a new mode. After a power cycle, C starts paused and the other modes resume monitoring when their assignment is usable. On an ordinary scale wake C resumes automatically. A setup failure leaves C paused for inspection.
+
+## 5. Test Register and Reset
+
+### With real products in B
+
+1. Send `mode b` and `start` if needed. Check for `SmartShelf FOMO camera ready (160 x 160)` in Serial Monitor. Frame both product positions at the camera angle used to collect the training images.
+2. Send `reset` to clear the row if it has an earlier assignment. Place one trained product (`cake`, `fisherman`, or `nakd`) and send `register`. Leave the platform still until the row shows the product and count one.
 3. Add a second unit of the same product and check that the count reaches two. Remove them one at a time and check that it falls to one, then zero. At zero, the row keeps its product assignment.
-4. Try a different trained product in the assigned row and check for `misplaced`. With a same-weight swap, allow up to the next 30-second check. Press **Reset** before registering a different product.
+4. Try a different trained product in the assigned row and check for `misplaced`. Start from a confirmed empty row. Send `reset` before registering a different product.
 
 To inspect the model’s detections on the original camera image, upload the [CameraWebServer sketch](../CameraWebServer/README.md) and use **Detect once**.
 
 ### Weight thresholds
 
-These thresholds apply to both the physical shelf and the Wokwi bench.
+These thresholds apply to the scale-based modes on the physical shelf and the Wokwi bench. A ignores weight.
 
 | Setting | What it means |
 | --- | --- |
 | **2 g stability** | The weight must stay within 2 g of the reference reading for 1 second before a camera check can start. |
 | **5 g movement** | On an assigned row, a change of at least 5 g from the last checked weight triggers a new check once the weight settles. |
 | **5 g empty tolerance** | If the camera detects zero items, a reading within 5 g of zero counts as empty. |
-| **20 g minimum** | Register accepts a single detected item that weighs at least 20 g and saves its measured weight as the unit weight. |
+| **20 g minimum** | B/C require one detection and at least 20 g. D records the mass of one manually supplied unit of at least 20 g. |
 | **15% stock tolerance** | The firmware multiplies the saved unit weight by the detected count. It accepts a scale reading within 15% of that expected weight, with a minimum tolerance of 5 g. For two 100 g items, the accepted range is 170–230 g. |
 
-## 5. Open the AWS dashboard
+## 6. Open the AWS dashboard
 
 Open the dashboard in your browser and sign in as `viewer` with the `DashboardPassword` set during deployment. [Open the SmartShelf dashboard](https://vhg7e08dk7.execute-api.eu-north-1.amazonaws.com/)
 
 The page shows the assigned product, confirmed count, alert, and last cloud update for each row. It refreshes automatically every 30 seconds. For another deployment, use that stack’s `DashboardUrl`. [Find your dashboard URL](../cloud/README.md#5-open-the-dashboard)
 
-## STATE MACHINE
+## Fusion state machine
 
 ```mermaid
 stateDiagram-v2
@@ -74,7 +114,7 @@ stateDiagram-v2
     Registering --> Monitoring: Detect exactly one item weighing at least 20 g
     Registering --> Unassigned: Registration fails or reaches the 15 s limit
 
-    Monitoring --> Verifying: First check after restart, weight changes by at least 5 g, or 30 s elapse
+    Monitoring --> Verifying: Stable weight changes by at least 5 g
     Verifying --> Retry: First unclear result
     Retry --> Verifying: Wait at least 1 s and let the weight settle
     Verifying --> Monitoring: Confirm the count or record an alert
@@ -92,4 +132,14 @@ stateDiagram-v2
 3. Upload the sketch. Use camera mode for real shelf observations or bench mode to exercise the AWS connection with `vision` commands.
 4. In the AWS IoT MQTT test client, subscribe to `smartshelf/row-1/#`, substituting your row ID. Press Reset or register a product. The device sends the snapshot on `/events` over MQTT/TLS port `8883`. The backend replies with its revision on `/ack`. Check the dashboard for the resulting state. [AWS MQTT test client guide](https://docs.aws.amazon.com/iot/latest/developerguide/view-mqtt-messages.html)
 
-A build without `secrets.h` runs the local workflow. With AWS enabled, the device saves the latest snapshot and retries it until it receives an acknowledgement.
+A build without `secrets.h` runs the local workflow. With AWS enabled, the device saves the latest snapshot and retries it while awake. In C the sync worker waits for acknowledgement or a six-second grace period before shutting down Wi-Fi. A connection already in progress may extend this time. The next wake offers the latest saved state again. There is no periodic network wake.
+
+## Local tests
+
+From the repository root, run these checks with a C++17 compiler. The second test drives the five events above, including simulated cold starts of the main CPU on C wakes. Zero-latency mock observations exercise the controller. Physical inference latency, wake timing, Wi-Fi delivery and current draw need bench measurements.
+
+```sh
+for test in row_controller row_experiments; do
+  c++ -std=c++17 -Wall -Wextra -Werror "tests/$test.cpp" SmartShelfRow/RowController.cpp SmartShelfRow/RowStrategy.cpp -o "/tmp/$test" && "/tmp/$test" || exit 1
+done
+```

@@ -25,16 +25,19 @@ The command writes `SmartShelfRow.ino.merged.bin` and `SmartShelfRow.ino.elf` to
 
 ## 3. Calibrate and test inventory
 
+The [same four serial modes](../SmartShelfRow/README.md#4-choose-a-mode-in-serial-monitor) are available in the simulator. Start with `mode b`, then calibrate and send `start`. The `vision` command only updates the simulated scene. A reads it periodically, B and C read it on a stable weight change or registration, and D ignores it. **C stays awake in Wokwi** to test the event logic. Use a physical board to evaluate deep sleep, ULP wake and power consumption.
+
 1. Set the simulated load to **0 kg** and press **Reset**. Send `t` in Serial Monitor and wait for `Tare sampled`.
 2. Set the load to **0.2 kg** and send `c 200`. Wait for `Calibration saved`.
-3. Keep the load at **0.2 kg** for the first registration. Send each `vision` command before changing the load so the firmware sees the intended detection when it checks the scale.
+3. Send `start` and keep the load at **0.2 kg** for the first registration. Send each `vision` command before changing the load so the firmware sees the intended detection when it checks the scale.
 
 | Action | Expected row state in Serial Monitor |
 | --- | --- |
 | Send `vision cake` and press **Register** at **0.2 kg**. | `cake`, count 1. |
 | Send `vision cake\|cake` and set the load to **0.4 kg**. | `cake`, count 2. |
 | Send `vision cake` and set the load to **0.2 kg**. | `cake`, count 1. |
-| Send `vision nakd` and leave the load at **0.2 kg**. | The next 30-second check raises `misplaced`. The confirmed count stays at 1. |
+| Send `vision nakd` and leave the load at **0.2 kg**. | Count stays at 1 with no new check, even after 30 s. |
+| Change the load to **0.3 kg** with `vision nakd` still set. | After settling, `misplaced` appears and the confirmed count stays at 1. |
 | Send `vision empty` and set the load to **0 kg**. | `cake`, count 0, alert cleared. |
 | Press **Reset**. | Unassigned, count 0. |
 

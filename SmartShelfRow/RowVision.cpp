@@ -4,9 +4,12 @@
 #include <Arduino.h>
 #include <SmartShelf_inferencing.h>
 #include "edge-impulse-sdk/dsp/image/image.hpp"
+#include "driver/gpio.h"
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
 #include "esp_jpeg_dec.h"
+#include "esp_rom_gpio.h"
+#include "soc/gpio_sig_map.h"
 #include <climits>
 #include <cstring>
 
@@ -25,6 +28,7 @@ void *ei_calloc(size_t count, size_t size) {
 }
 
 namespace {
+constexpr gpio_num_t CAMERA_XCLK = GPIO_NUM_10;
 constexpr size_t FRAME_SIDE = 240;
 constexpr size_t FRAME_BYTES = FRAME_SIDE * FRAME_SIDE * 3;
 constexpr size_t MODEL_SIDE = EI_CLASSIFIER_INPUT_WIDTH;
@@ -40,10 +44,21 @@ struct CaptureResult {
 
 QueueHandle_t requests = nullptr;
 QueueHandle_t results = nullptr;
+enum class CameraState { Uninitialized, Active, Standby };
+CameraState cameraState = CameraState::Uninitialized;
 bool capturePending = false;
 uint8_t *pixels = nullptr;
 
+void stopCameraClock() {
+  // Some ESP32-S3 camera drivers leave LCD_CAM routed to XCLK after deinit.
+  esp_rom_gpio_connect_out_signal(CAMERA_XCLK, SIG_GPIO_OUT_IDX, false, false);
+  gpio_set_level(CAMERA_XCLK, 0);
+  gpio_set_direction(CAMERA_XCLK, GPIO_MODE_OUTPUT);
+}
+
 bool initCamera() {
+  if (cameraState == CameraState::Active) return true;
+  cameraState = CameraState::Uninitialized;
   if (!psramFound()) {
     Serial.println("Camera needs OPI PSRAM");
     return false;
@@ -60,7 +75,7 @@ bool initCamera() {
   config.pin_d5 = 12;
   config.pin_d6 = 11;
   config.pin_d7 = 48;
-  config.pin_xclk = 10;
+  config.pin_xclk = CAMERA_XCLK;
   config.pin_pclk = 13;
   config.pin_vsync = 38;
   config.pin_href = 47;
@@ -77,9 +92,35 @@ bool initCamera() {
   config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
 
   const esp_err_t error = esp_camera_init(&config);
-  if (error == ESP_OK) return true;
+  if (error == ESP_OK) {
+    cameraState = CameraState::Active;
+    return true;
+  }
   Serial.printf("Camera init failed: 0x%x\n", static_cast<unsigned>(error));
+  stopCameraClock();
   return false;
+}
+
+bool setSensorStandby(sensor_t *sensor) {
+  if (!sensor || !sensor->set_reg || !sensor->get_reg) return false;
+  int reg, mask;
+  switch (sensor->id.PID) {
+    case OV2640_PID:
+      // The OV2640 driver encodes the sensor bank in the high byte.
+      reg = 0x0109;  // Bank 1, COM2[4]
+      mask = 1 << 4;
+      break;
+    case OV3660_PID:
+    case OV5640_PID:
+      reg = 0x3008;  // SYSTEM CTRL0[6], software power down
+      mask = 1 << 6;
+      break;
+    default:
+      Serial.printf("Unsupported standby sensor PID: 0x%x\n", unsigned(sensor->id.PID));
+      return false;
+  }
+  return sensor->set_reg(sensor, reg, mask, mask) == 0 &&
+         sensor->get_reg(sensor, reg, mask) == mask;
 }
 
 int getImageData(size_t offset, size_t length, float *output) {
@@ -160,6 +201,7 @@ void cameraTask(void *) {
 
 void startRowVision() {
   if (!initCamera()) return;
+  if (requests) return;  // Reuse the waiting worker if sleep was cancelled.
   pixels = static_cast<uint8_t *>(
       heap_caps_aligned_alloc(16, FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   requests = xQueueCreate(1, sizeof(uint32_t));
@@ -176,7 +218,28 @@ void startRowVision() {
   free(pixels);
   requests = results = nullptr;
   pixels = nullptr;
-  esp_camera_deinit();
+  standbyRowVision();
+}
+
+bool rowVisionBusy() {
+  return capturePending;
+}
+
+bool standbyRowVision() {
+  // The worker returns both frames before posting the result. Only pollRowVision
+  // clears capturePending after receiving it, even for a cancelled observation.
+  if (capturePending) return false;
+  if (cameraState == CameraState::Standby) return true;
+  if (!initCamera()) return false;
+
+  // XIAO Sense has no PWDN pin. Write and check standby while SCCB and XCLK
+  // are still available, then stop the driver and clock even on failure.
+  const bool standby = setSensorStandby(esp_camera_sensor_get());
+  const bool stopped = esp_camera_deinit() == ESP_OK;
+  stopCameraClock();
+  cameraState = standby && stopped ? CameraState::Standby : CameraState::Uninitialized;
+  if (!standby || !stopped) Serial.println("Camera standby could not be verified");
+  return cameraState == CameraState::Standby;
 }
 
 void pollRowVision(RowController &row, uint32_t now) {
@@ -189,7 +252,8 @@ void pollRowVision(RowController &row, uint32_t now) {
 
   const uint32_t token = row.requestCapture(now);
   if (!token) return;
-  if (requests && xQueueSend(requests, &token, 0) == pdTRUE) {
+  if (cameraState == CameraState::Active && requests &&
+      xQueueSend(requests, &token, 0) == pdTRUE) {
     capturePending = true;
   } else {
     row.finishCapture(token, {}, now);

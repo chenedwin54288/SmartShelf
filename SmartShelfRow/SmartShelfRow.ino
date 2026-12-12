@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "RowController.h"
+#include "RowSleep.h"
 #include "RowSync.h"
 #include "RowVision.h"
 
@@ -14,11 +15,6 @@ RowController row;
 Observation benchObservation;
 #endif
 
-// XIAO ESP32-S3 Sense header pins. These are separate from the camera bus.
-constexpr uint8_t HX711_DATA = 1;    // D0
-constexpr uint8_t HX711_CLOCK = 2;   // D1
-constexpr uint8_t REGISTER_PIN = 4;  // D3
-constexpr uint8_t RESET_PIN = 5;     // D4
 constexpr uint32_t DEBOUNCE_MS = 35;
 constexpr uint8_t CALIBRATION_SAMPLES = 10;
 
@@ -60,6 +56,9 @@ HX711 scale;
 Preferences calibrationStore;
 Preferences inventoryStore;
 constexpr char INVENTORY_KEY[] = "row-v1";
+constexpr char MODE_KEY[] = "mode";
+bool standbyPending = false;
+bool standbyVerified = false;
 bool inventoryStoreReady = false;
 uint32_t savedRevision = 0;
 uint32_t lastSaveAttempt = 0;
@@ -89,7 +88,100 @@ void startCalibration(CalibrationStep step) {
   sampleSum = 0;
 }
 
+void printInventory() {
+  const RowState &state = row.state();
+  Serial.printf("Product %s | Count %u | Alert %s\n",
+                row.assigned() ? state.product : "unassigned",
+                static_cast<unsigned>(state.count), alertName(state.alert));
+}
+
+void printStatus() {
+  const RowStrategy &policy = row.strategy();
+  const char *monitoring = !row.running() ? "paused" :
+      policy.usesScale && !calibrated() ? "waiting for calibration" : "running";
+  Serial.printf("Mode %c | %s | %s | HX711 %s | Camera %s\n",
+                static_cast<char>(policy.mode), policy.name, monitoring,
+                !policy.usesScale ? "power-down" : calibrated() ? "calibrated" : "uncalibrated",
+                policy.usesCamera ? "enabled" : standbyPending ? "stopping" :
+                standbyVerified ? "standby" : "standby unverified");
+  Serial.printf("Automatic camera requests %lu\n", static_cast<unsigned long>(row.cameraChecks()));
+  printInventory();
+  if (row.assigned()) Serial.printf("Unit weight %.2f g\n", row.state().unitGrams);
+  if (policy.sleeps) {
+#if defined(SMARTSHELF_SIMULATION)
+    Serial.println("Wokwi runs C awake to simulate weight events. No ULP or power measurement.");
+#else
+    Serial.println("C sleeps when assigned and stable. Press Register to wake and pause.");
+#endif
+  }
+}
+
+void printHelp() {
+  Serial.println("mode a (vision) | mode b (fusion) | mode c (low-power fusion) | mode d (weight)");
+  Serial.println("start | stop | status | register | register <label> (D) | reset | t | c <grams>");
+#if SMARTSHELF_BENCH
+  Serial.println("vision empty | vision unavailable | vision label|label");
+#endif
+}
+
+void applyHardware() {
+  if (row.strategy().usesScale) scale.power_up();
+  else scale.power_down();
+  standbyPending = !row.strategy().usesCamera;
+  standbyVerified = false;
+#if !SMARTSHELF_BENCH
+  if (row.strategy().usesCamera) startRowVision();
+#endif
+}
+
+void selectMode(RowMode mode) {
+  if (!inventoryStoreReady || inventoryStore.putUChar(MODE_KEY, static_cast<uint8_t>(mode)) != 1) {
+    Serial.println("Could not save mode. Selection unchanged.");
+    return;
+  }
+  resumeRowSync();
+  row.selectMode(mode);
+  applyHardware();
+  printStatus();
+  Serial.println("Mode saved. Send start to monitor.");
+}
+
 void handleCommand(const char *command) {
+  if (strcmp(command, "help") == 0) return printHelp();
+  if (strcmp(command, "status") == 0 || strcmp(command, "mode") == 0) return printStatus();
+  if (strcmp(command, "stop") == 0) {
+    row.stop();
+    resumeRowSync();
+    return printStatus();
+  }
+  if (strcmp(command, "reset") == 0) {
+    row.reset();
+    return;
+  }
+  if (calibrationStep != CalibrationStep::Idle) {
+    Serial.println("Calibration is collecting samples");
+    return;
+  }
+  if (strncmp(command, "mode ", 5) == 0) {
+    RowMode mode;
+    if (strlen(command) == 6 && parseMode(command[5], mode)) selectMode(mode);
+    else Serial.println("Use mode a, mode b, mode c or mode d");
+    return;
+  }
+  if (strcmp(command, "start") == 0) {
+    if (row.strategy().usesScale && !calibrated()) {
+      Serial.println("Calibrate first with t and c <grams>");
+      return;
+    }
+    if (row.start(millis())) printStatus();
+    return;
+  }
+  if (strcmp(command, "register") == 0) return row.registerItem(millis());
+  if (strncmp(command, "register ", 9) == 0) {
+    if (row.strategy().usesCamera) Serial.println("Use register without a label in camera modes");
+    else row.registerItem(millis(), command + 9);
+    return;
+  }
 #if SMARTSHELF_BENCH
   if (strncmp(command, "vision ", 7) == 0) {
     Observation next;
@@ -125,12 +217,13 @@ void handleCommand(const char *command) {
     return;
   }
 #endif
-  if (row.assigned()) {
-    Serial.println("Reset the row before calibrating");
+  if (strcmp(command, "t") != 0 && strncmp(command, "c ", 2) != 0) return printHelp();
+  if (!row.strategy().usesScale) {
+    Serial.println("HX711 is off. Select mode b, c or d to calibrate.");
     return;
   }
-  if (calibrationStep != CalibrationStep::Idle) {
-    Serial.println("Calibration is collecting samples");
+  if (row.assigned()) {
+    Serial.println("Reset the row before calibrating");
     return;
   }
   if (strcmp(command, "t") == 0) {
@@ -150,7 +243,6 @@ void handleCommand(const char *command) {
     startCalibration(CalibrationStep::Reference);
     return;
   }
-  Serial.println("Commands: t (empty platform), c <known grams>");
 }
 
 void pollSerial() {
@@ -162,8 +254,9 @@ void pollSerial() {
     if (ch == '\r' || ch == '\n') {
       if (overflow) Serial.println("Command too long");
       if (!overflow && length) {
+        while (length && command[length - 1] == ' ') --length;
         command[length] = '\0';
-        handleCommand(command);
+        if (length) handleCommand(command);
       }
       length = 0;
       overflow = false;
@@ -210,6 +303,12 @@ void pollScale(uint32_t now) {
   }
   if (!scale.is_ready()) return;
   const int32_t raw = scale.read();
+#if !defined(SMARTSHELF_SIMULATION)
+  // Pulse 25 must return DOUT high. Reject a short to ground as a sensor fault.
+  if (digitalRead(HX711_DATA) == LOW) return;
+#endif
+  // The HX711 clips at either rail. A saturated sample is never a stable event.
+  if (raw == -8388608 || raw == 8388607) return;
   if (calibrationStep != CalibrationStep::Idle) {
     collectCalibrationSample(raw);
     return;
@@ -231,7 +330,8 @@ bool validSavedState(const RowState &state) {
   if (!state.product[0]) {
     return state.count == 0 && state.unitGrams == 0 && state.alert == Alert::None;
   }
-  return validProductLabel(state.product) && std::isfinite(state.unitGrams) && state.unitGrams > 0;
+  // A can register without a scale. Scale-based modes require a unit mass at start.
+  return validProductLabel(state.product) && std::isfinite(state.unitGrams) && state.unitGrams >= 0;
 }
 
 void persistInventory(uint32_t now) {
@@ -265,8 +365,17 @@ void setup() {
     row.restore(stored);
     savedRevision = stored.revision;
   }
+  RowMode mode = RowMode::Fusion;
+  if (inventoryStoreReady) parseMode(inventoryStore.getUChar(MODE_KEY, 'B'), mode);
+  row.selectMode(mode);
+  const RowWake wake = takeRowWake(row);
+  if (wake == RowWake::Reset) row.reset();
+  if (wake == RowWake::SensorFault) Serial.println("ULP lost HX711 samples. Check wiring and send start.");
+  // A cold boot in C stays reachable over USB. A scale wake resumes the
+  // experiment, while Register is the way back to the serial controls.
+  if (!row.strategy().sleeps || wake == RowWake::Weight) row.start(millis());
   if (!startRowSync()) Serial.println("AWS sync disabled or unavailable");
-  if (savedRevision) offerSnapshot(row.state());
+  if (savedRevision && wake != RowWake::Reset) offerSnapshot(row.state());
   scale.begin(HX711_DATA, HX711_CLOCK);
   registerButton.begin();
   resetButton.begin();
@@ -274,9 +383,9 @@ void setup() {
   if (calibrationStoreReady && calibrationStore.getBytesLength("calibration") == sizeof(calibration)) {
     calibrationStore.getBytes("calibration", &calibration, sizeof(calibration));
   }
-#if !SMARTSHELF_BENCH
-  startRowVision();
-#endif
+  applyHardware();
+  printStatus();
+  printHelp();
 }
 
 void printFeedback(Feedback feedback) {
@@ -285,9 +394,52 @@ void printFeedback(Feedback feedback) {
     case Feedback::RegistrationFailed: Serial.println("Place one supported item and try Register again"); break;
     case Feedback::ResetFirst: Serial.println("Reset the row before registering a new item"); break;
     case Feedback::ScaleUnavailable: Serial.println("Calibrate the scale and check that it is reporting weight"); break;
+    case Feedback::InvalidLabel: Serial.println("Use a valid product label of 1 to 31 characters"); break;
+    case Feedback::MissingUnitWeight: Serial.println("This assignment has no unit weight. Reset and register one item in B, C or D."); break;
     case Feedback::Cleared: Serial.println("Row reset"); break;
     case Feedback::None: break;
   }
+}
+
+void pollCamera(uint32_t now) {
+#if SMARTSHELF_BENCH
+  if (const uint32_t token = row.requestCapture(now)) {
+    row.finishCapture(token, benchObservation, now);
+  }
+#else
+  // Drain cancelled frames too. Their old tokens cannot affect the new mode.
+  pollRowVision(row, now);
+#endif
+  if (standbyPending && !rowVisionBusy()) {
+    standbyPending = false;
+    standbyVerified = standbyRowVision();
+    Serial.println(standbyVerified ? "Camera standby" : "Camera standby unverified");
+  }
+}
+
+void pollSleep(uint32_t now) {
+#if !defined(SMARTSHELF_SIMULATION)
+  if (!row.strategy().sleeps) return;
+  if (!row.readyForSleep(now) || rowVisionBusy() || row.state().revision != savedRevision ||
+      calibrationStep != CalibrationStep::Idle || digitalRead(REGISTER_PIN) == LOW ||
+      digitalRead(RESET_PIN) == LOW) {
+    resumeRowSync();
+    return;
+  }
+  if (!prepareRowSyncForSleep()) return;
+  if (standbyRowVision()) {
+    Serial.println("C entering deep sleep. Register wakes and pauses.");
+    sleepUntilChange(row, calibration.offset, calibration.countsPerGram);
+  }
+  // A failed sleep setup must leave controls and the sensor accessible.
+  row.stop();
+  scale.begin(HX711_DATA, HX711_CLOCK);
+  registerButton.begin();
+  resetButton.begin();
+  applyHardware();
+  resumeRowSync();
+  Serial.println("C paused. Camera standby or ULP setup failed. Check hardware before start.");
+#endif
 }
 
 void loop() {
@@ -296,25 +448,16 @@ void loop() {
   const bool registerItem = registerButton.pressed(now);
   const uint32_t previousRevision = row.state().revision;
   if (reset) row.reset();
-  else if (registerItem && calibrationStep == CalibrationStep::Idle) row.registerItem(now);
-  pollScale(now);
+  else if (registerItem && calibrationStep == CalibrationStep::Idle) {
+    if (row.strategy().sleeps && row.assigned()) row.stop();
+    else row.registerItem(now);
+  }
+  if (row.strategy().usesScale) pollScale(now);
   pollSerial();
-  if (calibrationStep == CalibrationStep::Idle) {
-#if SMARTSHELF_BENCH
-    if (const uint32_t token = row.requestCapture(now)) {
-      row.finishCapture(token, benchObservation, millis());
-    }
-#else
-    pollRowVision(row, millis());
-#endif
-  }
+  if (calibrationStep == CalibrationStep::Idle) pollCamera(millis());
   printFeedback(row.takeFeedback());
-  const RowState &state = row.state();
-  if (state.revision != previousRevision) {
-    Serial.printf("Product %s | Count %u | Alert %s\n",
-                  row.assigned() ? state.product : "unassigned",
-                  static_cast<unsigned>(state.count), alertName(state.alert));
-  }
-  persistInventory(now);
+  if (row.state().revision != previousRevision) printInventory();
+  persistInventory(millis());
+  pollSleep(millis());
   delay(1);
 }

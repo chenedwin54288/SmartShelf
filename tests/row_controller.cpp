@@ -53,40 +53,88 @@ int main() {
   feed(row, 200, 4400, 34200);
   assert(row.requestCapture(34200) == 0);
   row.sampleWeight(200, 34300);
-  capture(row, seen({"Orange"}), 34300);
+  assert(row.requestCapture(34300) == 0);  // No 30-second fallback.
+  feed(row, 260, 34400, 35400);
+  capture(row, seen({"Orange"}), 35400);
   assert(row.state().alert == Alert::Misplaced && row.state().count == 1);
 
-  feed(row, 0, 34400, 35400);
-  capture(row, seen({"Apple"}), 35400);
+  feed(row, 0, 35500, 36500);
+  capture(row, seen({"Apple"}), 36500);
   assert(row.state().alert == Alert::Misplaced);
-  feed(row, 0, 35500, 36300);
-  assert(row.requestCapture(36300) == 0);
-  row.sampleWeight(0, 36400);
-  capture(row, {}, 36400);
+  feed(row, 0, 36600, 37400);
+  assert(row.requestCapture(37400) == 0);
+  row.sampleWeight(0, 37500);
+  capture(row, {}, 37500);
   assert(row.state().alert == Alert::ReviewRequired && row.state().count == 1);
-  feed(row, 0, 36500, 66400);
-  capture(row, seen({}), 66400);
+  feed(row, 0, 37600, 67500);
+  assert(row.requestCapture(67500) == 0);  // No periodic retry during an alert.
+  feed(row, 200, 67600, 68600);
+  capture(row, seen({"Apple"}), 68600);
+  feed(row, 0, 68700, 69700);
+  capture(row, seen({}), 69700);
   assert(row.assigned() && row.state().count == 0 && row.state().alert == Alert::None);
 
-  feed(row, 200, 66500, 67500);
-  const auto moving = row.requestCapture(67500);
+  feed(row, 200, 69800, 70800);
+  const auto moving = row.requestCapture(70800);
   assert(moving);
-  row.sampleWeight(210, 67600);
-  row.finishCapture(moving, seen({"Apple"}), 67600);
+  row.sampleWeight(210, 70900);
+  row.finishCapture(moving, seen({"Apple"}), 70900);
   assert(row.state().count == 0);
 
-  feed(row, 200, 67700, 68700);
-  const auto resetting = row.requestCapture(68700);
+  feed(row, 200, 71000, 72000);
+  const auto resetting = row.requestCapture(72000);
   assert(resetting);
   const auto oldRevision = row.state().revision;
   row.reset();
-  row.finishCapture(resetting, seen({"Apple"}), 68700);
+  row.finishCapture(resetting, seen({"Apple"}), 72000);
   assert(!row.assigned() && row.state().count == 0 && row.state().revision == oldRevision + 1);
 
   RowController reboot;
   reboot.restore(row.state());
   assert(reboot.state().revision == row.state().revision);
   assert(!reboot.assigned());
+
+  // A transient excursion that returns to baseline before settling is silent.
+  RowController transient;
+  transient.restore({"cake", 200, 0});
+  feed(transient, 0, 0, 1000);
+  feed(transient, 50, 1100, 1500);
+  assert(!transient.requestCapture(1500));
+  feed(transient, 0, 1600, 3000);
+  assert(!transient.requestCapture(3000));
+
+  for (RowMode mode : {RowMode::Fusion, RowMode::LowPower}) {
+    RowController retry;
+    retry.restore({"cake", 200, 0});
+    retry.selectMode(mode);
+    assert(retry.start(0));
+    feed(retry, 4, 0, 1000);
+    assert(!retry.requestCapture(1000));
+    feed(retry, 200, 1100, 2100);
+    capture(retry, {}, 2100);
+    feed(retry, 200, 2200, 3000);
+    assert(!retry.requestCapture(3000) && !retry.readyForSleep(3000));
+    retry.sampleWeight(200, 3100);
+    capture(retry, {}, 3100);
+    assert(retry.state().alert == Alert::ReviewRequired);
+    for (uint32_t t = 3200; t <= 70000; t += 100) {
+      retry.sampleWeight(200, t);
+      assert(!retry.requestCapture(t));
+    }
+    assert(retry.readyForSleep(70000) == (mode == RowMode::LowPower));
+    assert(!retry.readyForSleep(71000));  // Sensor went stale.
+  }
+
+  RowController weight;
+  weight.restore({"cake", 200, 1});
+  weight.selectMode(RowMode::Weight);
+  assert(weight.start(0));
+  feed(weight, 270, 0, 1000);
+  assert(weight.state().alert == Alert::ReviewRequired && weight.state().count == 1);
+  feed(weight, 399, 1100, 2100);
+  assert(weight.state().alert == Alert::None && weight.state().count == 2);
+  feed(weight, 600, 2200, 3200);
+  assert(weight.state().alert == Alert::ReviewRequired && weight.state().count == 2);
 
   RowController slowCamera;
   feed(slowCamera, 200, 0, 1000);
