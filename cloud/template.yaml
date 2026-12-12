@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: SmartShelf row inventory
+Description: SmartShelf row inventory and 24-hour photo history
 Parameters:
   IoTDataEndpoint:
     Type: String
@@ -26,6 +26,19 @@ Resources:
         - {AttributeName: record, KeyType: RANGE}
       StreamSpecification:
         StreamViewType: NEW_AND_OLD_IMAGES
+  PhotoHistory:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: row_id, AttributeType: S}
+        - {AttributeName: photo_key, AttributeType: S}
+      KeySchema:
+        - {AttributeName: row_id, KeyType: HASH}
+        - {AttributeName: photo_key, KeyType: RANGE}
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
   Alerts:
     Type: AWS::SNS::Topic
   RowDevicePolicy:
@@ -42,7 +55,9 @@ Resources:
                 iot:Connection.Thing.IsAttached: 'true'
           - Effect: Allow
             Action: iot:Publish
-            Resource: !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/events
+            Resource:
+              - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/events
+              - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/photos
           - Effect: Allow
             Action: iot:Subscribe
             Resource: !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/smartshelf/${!iot:Connection.Thing.ThingName}/ack
@@ -103,6 +118,51 @@ Resources:
             FilterCriteria:
               Filters:
                 - Pattern: '{"dynamodb":{"Keys":{"record":{"S":["current"]}}}}'
+  PhotoIngest:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: photos.ingest
+      Runtime: python3.12
+      Timeout: 10
+      Environment:
+        Variables:
+          PHOTO_TABLE: !Ref PhotoHistory
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt PhotoHistory.Arn
+      Events:
+        Capture:
+          Type: IoTRule
+          Properties:
+            AwsIotSqlVersion: '2016-03-23'
+            Sql: >-
+              SELECT encode(*, 'base64') AS payload, topic(2) AS source_row
+              FROM 'smartshelf/+/photos'
+  PhotoCleanup:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: photos.purge
+      Runtime: python3.12
+      Timeout: 45
+      Environment:
+        Variables:
+          PHOTO_TABLE: !Ref PhotoHistory
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:Query, dynamodb:BatchWriteItem]
+              Resource: !GetAtt PhotoHistory.Arn
+      Events:
+        Expire:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(1 minute)
+            FlexibleTimeWindow:
+              Mode: 'OFF'
   DashboardApi:
     Type: AWS::Serverless::HttpApi
     Properties:
@@ -117,12 +177,16 @@ Resources:
       Environment:
         Variables:
           INVENTORY_TABLE: !Ref Inventory
+          PHOTO_TABLE: !Ref PhotoHistory
           DASHBOARD_PASSWORD: !Ref DashboardPassword
       Policies:
         - Statement:
             - Effect: Allow
               Action: dynamodb:GetItem
               Resource: !GetAtt Inventory.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query]
+              Resource: !GetAtt PhotoHistory.Arn
       Events:
         Page:
           Type: HttpApi
@@ -135,6 +199,18 @@ Resources:
           Properties:
             ApiId: !Ref DashboardApi
             Path: /rows
+            Method: GET
+        RowPhotos:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DashboardApi
+            Path: /rows/{row_id}/photos
+            Method: GET
+        RowPhotoImage:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DashboardApi
+            Path: /rows/{row_id}/photos/{photo_key}/image
             Method: GET
 Outputs:
   DashboardUrl:
