@@ -15,12 +15,27 @@
     button { border: 1px solid #48665c; border-radius: .5rem; padding: .6rem 1rem; color: #153a2b; background: #fff; font: inherit; cursor: pointer; }
     button:hover { background: #e6f0eb; }
     button:disabled { cursor: wait; }
-    #rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; }
+    #rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); align-items: start; gap: 1rem; }
     article { background: #fff; border: 1px solid #d2ded7; border-radius: .9rem; padding: 1.25rem; }
     .product { font-size: 1.35rem; font-weight: 650; overflow-wrap: anywhere; margin: .65rem 0; }
     .count { font-size: 1.1rem; margin: .35rem 0; }
     .alert { color: #8b3c16; font-weight: 600; }
     .sync, #status { color: #496259; font-size: .9rem; }
+    .photos { border-top: 1px solid #d2ded7; padding-top: .9rem; margin-top: 1rem; }
+    .photos h3 { margin: 0 0 .55rem; font-size: .95rem; }
+    .photo-notice { color: #496259; font-size: .85rem; margin: .5rem 0; overflow-wrap: anywhere; }
+    .photo-notice:empty { display: none; }
+    .photo-preview { display: flex; align-items: flex-start; gap: .75rem; margin: 0; }
+    .photo-preview[hidden] { display: none; }
+    .photo-preview img { display: block; flex: 0 0 auto; width: min(42%, 8rem); aspect-ratio: 1; object-fit: contain; border: 1px solid #d2ded7; border-radius: .45rem; background: #f1f5f2; }
+    .photo-preview figcaption { min-width: 0; color: #496259; font-size: .8rem; overflow-wrap: anywhere; }
+    .photo-history { margin-top: .7rem; font-size: .85rem; }
+    .photo-history summary { color: #153a2b; cursor: pointer; }
+    .photo-history ul { list-style: none; margin: .4rem 0; padding: 0; max-height: 11rem; overflow: auto; }
+    .photo-entry { width: 100%; text-align: left; border: 1px solid transparent; border-radius: .35rem; }
+    .photos button { font-size: .8rem; padding: .35rem .5rem; }
+    .photo-entry[aria-pressed="true"] { border-color: #48665c; background: #e6f0eb; }
+    .photo-latest { margin-top: .55rem; }
   </style>
 </head>
 <body>
@@ -36,9 +51,24 @@
   const rows = document.getElementById("rows");
   const status = document.getElementById("status");
   const refreshButton = document.getElementById("refresh");
+  const rowViews = new Map();
   const alertMessages = {
     misplaced: "Wrong product detected",
     review_required: "Stock needs review",
+  };
+  const photoReasons = {
+    periodic: "Periodic check",
+    misplaced: "Wrong product detected",
+    review_required: "Stock needs review",
+    low_stock: "Low stock",
+    camera_error: "Camera error",
+  };
+  const photoErrors = {
+    camera_capture: "The camera could not capture a frame.",
+    image_decode: "The device could not process the camera image.",
+    inference: "The model could not evaluate the image.",
+    frame_too_large: "The image exceeded the upload size limit.",
+    image_memory: "The device could not allocate space for the image.",
   };
 
   function addText(parent, tag, text, className = "") {
@@ -46,17 +76,198 @@
     element.className = className;
     element.textContent = text;
     parent.append(element);
+    return element;
   }
 
-  function rowCard(row) {
+  function addButton(parent, label, className, onClick) {
+    const button = addText(parent, "button", label, className);
+    button.type = "button";
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function photoLabel(photo) {
+    const captured = new Date(photo.captured_at * 1000).toLocaleString();
+    const reasons = photo.reasons.map(reason => photoReasons[reason]).filter(Boolean);
+    return [captured, ...reasons].join(" · ");
+  }
+
+  class RowPhotoPanel {
+    constructor(card, rowId) {
+      this.url = `./rows/${encodeURIComponent(rowId)}/photos`;
+      this.entries = new Map();
+      this.cursor = null;
+      this.hasOlderPages = false;
+      this.selected = null;
+      this.preview = null;
+      this.serverOffset = null;
+      this.expiryTimer = null;
+      this.loading = false;
+      this.error = "";
+      this.imageFailed = false;
+
+      const panel = addText(card, "section", "", "photos");
+      addText(panel, "h3", "Photos");
+      this.notice = addText(panel, "p", "Loading photos…", "photo-notice");
+      this.notice.setAttribute("role", "status");
+      this.figure = addText(panel, "figure", "", "photo-preview");
+      this.figure.hidden = true;
+      this.image = document.createElement("img");
+      this.image.addEventListener("error", () => {
+        if (!this.preview) return;
+        this.imageFailed = true;
+        this.render();
+      });
+      this.figure.append(this.image);
+      this.caption = addText(this.figure, "figcaption", "");
+
+      this.latest = addButton(panel, "Back to latest", "photo-latest", () => {
+        this.selected = null;
+        this.render();
+      });
+      this.latest.hidden = true;
+      this.history = addText(panel, "details", "", "photo-history");
+      this.history.hidden = true;
+      addText(this.history, "summary", "Last 24 hours");
+      this.list = addText(this.history, "ul", "");
+      this.more = addButton(this.history, "Load older photos", "", () => this.load(this.cursor));
+      this.more.hidden = true;
+    }
+
+    async load(cursor = null) {
+      if (this.loading) return;
+      this.loading = true;
+      this.more.disabled = true;
+      const started = performance.now() / 1000;
+      try {
+        const url = cursor ? `${this.url}?cursor=${encodeURIComponent(cursor)}` : this.url;
+        const response = await fetch(url, { cache: "no-store" });
+        if (!response.ok) throw new Error("Photo request failed");
+        const page = await response.json();
+
+        // Include timestamp rounding and request time when scheduling local expiry.
+        this.serverOffset = page.server_time + 1 - started;
+        const overlapsHistory = page.photos.some(photo => this.entries.has(photo.photo_key));
+        if (cursor || !this.hasOlderPages || !overlapsHistory) this.cursor = page.next_cursor;
+        if (!cursor && (!this.hasOlderPages || !overlapsHistory)) {
+          this.entries.clear();
+          this.hasOlderPages = false;
+        }
+        if (cursor) this.hasOlderPages = true;
+        for (const photo of page.photos) this.entries.set(photo.photo_key, photo);
+
+        if (this.imageFailed && !cursor) {
+          this.image.removeAttribute("src");
+          this.preview = null;
+          this.imageFailed = false;
+        }
+        this.error = "";
+      } catch {
+        this.error = cursor ? "Could not load older photos. Try again." : "Could not refresh photos.";
+      } finally {
+        this.loading = false;
+        this.render();
+      }
+    }
+
+    renderPreview(preview, earlier) {
+      if (preview?.photo_key !== this.preview?.photo_key) {
+        this.preview = preview;
+        this.imageFailed = false;
+        if (preview) {
+          this.image.alt = `Shelf photo captured ${photoLabel(preview)}`;
+          this.image.src = `${this.url}/${encodeURIComponent(preview.photo_key)}/image`;
+        } else {
+          this.image.removeAttribute("src");
+        }
+      }
+      if (preview) this.caption.textContent = (earlier ? "Earlier photo · " : "") + photoLabel(preview);
+      this.figure.hidden = !preview || this.imageFailed;
+    }
+
+    renderHistory(photos) {
+      const focusedKey = this.list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+      const scrollTop = this.list.scrollTop;
+      this.list.replaceChildren(...photos.map(photo => {
+        const item = document.createElement("li");
+        const button = addButton(item, photoLabel(photo), "photo-entry", () => {
+          this.selected = photo;
+          this.render();
+        });
+        button.dataset.key = photo.photo_key;
+        button.setAttribute("aria-pressed", String(this.selected?.photo_key === photo.photo_key));
+        if (!photo.has_image) button.textContent += " · No image";
+        return item;
+      }));
+      this.list.scrollTop = scrollTop;
+      if (focusedKey) {
+        this.list.querySelector(`[data-key="${CSS.escape(focusedKey)}"]`)?.focus({ preventScroll: true });
+      }
+      this.history.hidden = photos.length === 0 && !this.cursor;
+      this.more.hidden = !this.cursor;
+      this.more.disabled = this.loading;
+    }
+
+    render() {
+      clearTimeout(this.expiryTimer);
+      const now = this.serverOffset === null ? Date.now() / 1000 : performance.now() / 1000 + this.serverOffset;
+      for (const [key, photo] of this.entries) {
+        if (photo.expires_at <= now) this.entries.delete(key);
+      }
+      if (this.selected?.expires_at <= now) this.selected = null;
+      if (this.cursor && Number(this.cursor.slice(0, 10)) + 86400 <= now) this.cursor = null;
+
+      const photos = [...this.entries.values()].sort((a, b) => b.photo_key.localeCompare(a.photo_key));
+      const capture = this.selected || photos[0];
+      const previous = this.preview?.expires_at > now ? this.preview : null;
+      let preview = capture?.has_image ? capture : null;
+      if (!preview && capture && !this.selected) preview = photos.find(photo => photo.has_image) || previous;
+      this.renderPreview(preview, preview?.photo_key !== capture?.photo_key);
+      this.latest.hidden = !this.selected;
+      this.renderHistory(photos);
+
+      let detail = this.error ? "" : "No photos in the last 24 hours.";
+      if (capture) {
+        detail = "";
+        if (!capture.has_image) detail = `${photoLabel(capture)} · ${photoErrors[capture.error] || "Image unavailable."}`;
+        else if (this.imageFailed) detail = `${photoLabel(capture)} · Could not load this photo.`;
+        else if (capture.error) detail = photoErrors[capture.error] || "The camera reported an error.";
+      }
+      this.notice.textContent = [this.error, detail].filter(Boolean).join(" ");
+
+      const expiresAt = Math.min(...photos.map(photo => photo.expires_at),
+                                 this.selected?.expires_at ?? Infinity, preview?.expires_at ?? Infinity);
+      if (Number.isFinite(expiresAt)) {
+        this.expiryTimer = setTimeout(() => this.render(), Math.max(0, Math.ceil((expiresAt - now) * 1000)));
+      }
+    }
+  }
+
+  function rowCard(rowId) {
     const card = document.createElement("article");
-    addText(card, "h2", "Row " + row.row_id.slice(-1));
-    addText(card, "p", row.product || "Unassigned", "product");
-    addText(card, "p", `${row.count} of 2 confirmed`, "count");
-    if (alertMessages[row.alert]) addText(card, "p", alertMessages[row.alert], "alert");
+    addText(card, "h2", "Row " + rowId.slice(-1));
+    const product = addText(card, "p", "", "product");
+    const count = addText(card, "p", "", "count");
+    const alert = addText(card, "p", "", "alert");
+    const sync = addText(card, "p", "", "sync");
+    const photos = new RowPhotoPanel(card, rowId);
+    rows.append(card);
+    return { product, count, alert, sync, photos };
+  }
+
+  function updateRow(row) {
+    let view = rowViews.get(row.row_id);
+    if (!view) {
+      view = rowCard(row.row_id);
+      rowViews.set(row.row_id, view);
+    }
+    view.product.textContent = row.product || "Unassigned";
+    view.count.textContent = `${row.count} of 2 confirmed`;
+    view.alert.textContent = alertMessages[row.alert] || "";
+    view.alert.hidden = !view.alert.textContent;
     const synced = row.updated_at ? new Date(row.updated_at).toLocaleString() : "Awaiting first update";
-    addText(card, "p", row.updated_at ? "Last sync " + synced : synced, "sync");
-    return card;
+    view.sync.textContent = row.updated_at ? "Last sync " + synced : synced;
+    view.photos.load();
   }
 
   async function refresh() {
@@ -67,8 +278,8 @@
       const response = await fetch("./rows", { cache: "no-store" });
       if (!response.ok) throw new Error("Inventory request failed");
       const inventory = await response.json();
-      rows.replaceChildren(...inventory.rows.map(rowCard));
       status.textContent = "";
+      inventory.rows.forEach(updateRow);
     } catch {
       status.textContent = "Could not refresh inventory. Try again in a moment.";
     } finally {
@@ -77,6 +288,9 @@
   }
 
   refreshButton.addEventListener("click", refresh);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) for (const view of rowViews.values()) view.photos.render();
+  });
   refresh();
   setInterval(refresh, 30000);
 </script>

@@ -42,7 +42,7 @@ Connect the load cell to the HX711 excitation and signal terminals using the loa
 3. Add a second unit of the same product and check that the count reaches two. Remove them one at a time and check that it falls to one, then zero. At zero, the row keeps its product assignment.
 4. Try a different trained product in the assigned row and check for `misplaced`. With a same-weight swap, allow up to the next 30-second check. Press **Reset** before registering a different product.
 
-To inspect the model’s detections on the original camera image, upload the [CameraWebServer sketch](../CameraWebServer/README.md) and use **Detect once**.
+Check the AWS dashboard for photos from the row’s stock checks. To inspect detection boxes and confidence scores, use **Detect once** in the standalone [CameraWebServer sketch](../CameraWebServer/README.md).
 
 ### Weight thresholds
 
@@ -60,7 +60,9 @@ These thresholds apply to both the physical shelf and the Wokwi bench.
 
 Open the dashboard in your browser and sign in as `viewer` with the `DashboardPassword` set during deployment. [Open the SmartShelf dashboard](https://vhg7e08dk7.execute-api.eu-north-1.amazonaws.com/)
 
-The page shows the assigned product, confirmed count, alert, and last cloud update for each row. It refreshes automatically every 30 seconds. For another deployment, use that stack’s `DashboardUrl`. [Find your dashboard URL](../cloud/README.md#5-open-the-dashboard)
+The page shows each row’s assigned product, confirmed count, alert, last cloud update, and latest photo. Open **Last 24 hours** to select an earlier capture. Each entry shows when the device took it and why. If a camera error leaves an entry without an image, the row can still show an earlier photo with its original capture time.
+
+The dashboard refreshes every 30 seconds. An assigned row uploads periodic photos from the checks it already performs after the weight settles, plus photos from qualifying alerts. Deploy the updated AWS stack before flashing the photo-enabled firmware. For another deployment, use that stack’s `DashboardUrl`. [Find your dashboard URL](../cloud/README.md#5-open-the-dashboard)
 
 ## STATE MACHINE
 

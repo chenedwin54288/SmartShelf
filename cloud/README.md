@@ -109,7 +109,7 @@ aws cloudformation describe-stacks --stack-name smartshelf --region eu-north-1 \
   --query 'Stacks[0].Outputs[?OutputKey==`DashboardUrl`].OutputValue | [0]' --output text
 ```
 
-Sign in as `viewer` and enter the password you set as `DashboardPassword`. The page refreshes every 30 seconds.
+Sign in as `viewer` and enter the password you set as `DashboardPassword`. The page refreshes every 30 seconds. Open **Last 24 hours** on a row card to select an older image, see its capture time, and read the reason for the upload.
 
 ## How the AWS stack works
 
@@ -158,6 +158,8 @@ Deploy the updated stack before flashing photo-enabled firmware so the Thing pol
 | `GET /rows/{row_id}/photos/{photo_key}/image` | The matching JPEG for an unexpired capture. |
 
 Both routes use the dashboard’s `viewer` login. A capture expires 24 hours after the ESP32 took it. The API stops serving it at expiry, even if the scheduled deletion has yet to run. A cleanup Lambda runs every minute to delete expired records and retries pending deletions in later runs. DynamoDB TTL provides a fallback. [EventBridge Scheduler in AWS SAM](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/using-eventbridge-scheduler.html), [DynamoDB TTL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html)
+
+To verify a deployed row, register its product and let the weight settle through a periodic check. Compare the image and capture time with the physical shelf. Trigger a wrong-product alert and open the matching entry in **Last 24 hours**. Save a capture’s key for the retention check and verify that its image route returns `404` at expiry and the scheduled cleanup removes the DynamoDB record.
 
 ### Email alerts and dashboard reads
 
