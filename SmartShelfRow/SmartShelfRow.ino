@@ -8,6 +8,7 @@
 #include "RowController.h"
 #include "RowSleep.h"
 #include "RowSync.h"
+#include "RowUlp.h"
 #include "RowVision.h"
 
 RowController row;
@@ -58,7 +59,8 @@ Preferences inventoryStore;
 constexpr char INVENTORY_KEY[] = "row-v1";
 constexpr char MODE_KEY[] = "mode";
 bool standbyPending = false;
-bool standbyVerified = false;
+RowWake wake = RowWake::Cold;
+float wakeBaseline = 0;
 bool inventoryStoreReady = false;
 uint32_t savedRevision = 0;
 uint32_t lastSaveAttempt = 0;
@@ -99,11 +101,15 @@ void printStatus() {
   const RowStrategy &policy = row.strategy();
   const char *monitoring = !row.running() ? "paused" :
       policy.usesScale && !calibrated() ? "waiting for calibration" : "running";
+#if SMARTSHELF_BENCH
+  const char *camera = policy.usesCamera ? "simulated" : "standby";
+#else
+  const char *camera = standbyPending ? "stopping" : rowVisionStatus();
+#endif
   Serial.printf("Mode %c | %s | %s | HX711 %s | Camera %s\n",
                 static_cast<char>(policy.mode), policy.name, monitoring,
                 !policy.usesScale ? "power-down" : calibrated() ? "calibrated" : "uncalibrated",
-                policy.usesCamera ? "enabled" : standbyPending ? "stopping" :
-                standbyVerified ? "standby" : "standby unverified");
+                camera);
   Serial.printf("Automatic camera requests %lu\n", static_cast<unsigned long>(row.cameraChecks()));
   printInventory();
   if (row.assigned()) Serial.printf("Unit weight %.2f g\n", row.state().unitGrams);
@@ -111,6 +117,14 @@ void printStatus() {
 #if defined(SMARTSHELF_SIMULATION)
     Serial.println("Wokwi runs C awake to simulate weight events. No ULP or power measurement.");
 #else
+    if (wake == RowWake::Weight && calibrated()) {
+      const int32_t raw = rowUlpTriggerRaw();
+      Serial.printf("ULP weight wake | baseline %.2f g | trigger %.2f g | raw %ld\n",
+                    wakeBaseline, (raw - calibration.offset) / calibration.countsPerGram,
+                    static_cast<long>(raw));
+    } else if (wake == RowWake::SensorFault) {
+      Serial.println("ULP sensor fault wake");
+    }
     Serial.println("C sleeps when assigned and stable. Press Register to wake and pause.");
 #endif
   }
@@ -127,10 +141,9 @@ void printHelp() {
 void applyHardware() {
   if (row.strategy().usesScale) scale.power_up();
   else scale.power_down();
-  standbyPending = !row.strategy().usesCamera;
-  standbyVerified = false;
+  standbyPending = !row.strategy().usesCamera || row.strategy().sleeps;
 #if !SMARTSHELF_BENCH
-  if (row.strategy().usesCamera) startRowVision();
+  if (!standbyPending) startRowVision();
 #endif
 }
 
@@ -368,7 +381,11 @@ void setup() {
   RowMode mode = RowMode::Fusion;
   if (inventoryStoreReady) parseMode(inventoryStore.getUChar(MODE_KEY, 'B'), mode);
   row.selectMode(mode);
-  const RowWake wake = takeRowWake(row);
+  wake = takeRowWake(row);
+  wakeBaseline = row.checkedWeight();
+#if !SMARTSHELF_BENCH
+  if (wake != RowWake::Cold && row.strategy().sleeps) resumeRowVisionStandby();
+#endif
   if (wake == RowWake::Reset) row.reset();
   if (wake == RowWake::SensorFault) Serial.println("ULP lost HX711 samples. Check wiring and send start.");
   // A cold boot in C stays reachable over USB. A scale wake resumes the
@@ -412,8 +429,7 @@ void pollCamera(uint32_t now) {
 #endif
   if (standbyPending && !rowVisionBusy()) {
     standbyPending = false;
-    standbyVerified = standbyRowVision();
-    Serial.println(standbyVerified ? "Camera standby" : "Camera standby unverified");
+    Serial.println(standbyRowVision() ? "Camera standby" : "Camera standby unverified");
   }
 }
 

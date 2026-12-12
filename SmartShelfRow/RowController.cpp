@@ -4,12 +4,10 @@
 #include <cstring>
 
 namespace {
-constexpr uint32_t STABLE_MS = 500;
 constexpr uint32_t HANDS_OFF_MS = 500;
 constexpr uint32_t WEIGHT_FRESH_MS = 500;
 constexpr uint32_t RETRY_MS = 1000;
 constexpr uint32_t REGISTER_TIMEOUT_MS = 15000;
-constexpr float STABILITY_GRAMS = 2.0f;
 constexpr float MIN_UNIT_GRAMS = 20.0f;
 }
 
@@ -73,7 +71,7 @@ bool RowController::weightFresh(uint32_t now) const {
 }
 
 bool RowController::settled(uint32_t now) const {
-  return weightFresh(now) && now - stableSince_ >= STABLE_MS + HANDS_OFF_MS;
+  return weightFresh(now) && now - stableSince_ >= SETTLE_MS;
 }
 
 bool RowController::checkDue(uint32_t now) const {
@@ -159,18 +157,21 @@ void RowController::processWeightOnly(uint32_t now) {
   }
 }
 
+bool RowController::captureDue(uint32_t now) const {
+  if (!strategy().usesCamera || activeToken_) return false;
+  if (strategy().usesScale && !settled(now)) return false;
+  if (operation_ == Operation::Idle) return checkDue(now);
+  if (operation_ == Operation::Register) {
+    const uint32_t age = now - operationStarted_;
+    return age < REGISTER_TIMEOUT_MS && (strategy().usesScale || age >= HANDS_OFF_MS);
+  }
+  return !retried_ || now - retryStarted_ >= RETRY_MS;
+}
+
 uint32_t RowController::requestCapture(uint32_t now) {
   expireRegistration(now);
-  if (!strategy().usesCamera || activeToken_) return 0;
-  if (strategy().usesScale && !settled(now)) return 0;
-  if (operation_ == Operation::Idle) {
-    if (!checkDue(now)) return 0;
-    begin(Operation::Verify, now);
-  }
-  if (operation_ == Operation::Register && !strategy().usesScale &&
-      now - operationStarted_ < HANDS_OFF_MS) return 0;
-  if (retried_ && now - retryStarted_ < RETRY_MS) return 0;
-
+  if (!captureDue(now)) return 0;
+  if (operation_ == Operation::Idle) begin(Operation::Verify, now);
   if (operation_ == Operation::Verify) ++cameraChecks_;
   if (++nextToken_ == 0) ++nextToken_;
   activeToken_ = nextToken_;

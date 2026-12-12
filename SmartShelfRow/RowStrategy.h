@@ -4,6 +4,8 @@
 
 enum class RowMode : uint8_t { Vision = 'A', Fusion = 'B', LowPower = 'C', Weight = 'D' };
 constexpr float CHANGE_GRAMS = 5.0f;
+constexpr float STABILITY_GRAMS = 2.0f;
+constexpr uint32_t SETTLE_MS = 1000;
 
 struct Decision {
   uint8_t count;

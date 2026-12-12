@@ -24,7 +24,9 @@ static_assert(HX711_DATA == DATA && HX711_CLOCK == CLOCK,
 constexpr int DATA_BIT = RTC_GPIO_IN_NEXT_S + RTCIO_GPIO1_CHANNEL;
 constexpr int CLOCK_BIT = RTC_GPIO_OUT_DATA_S + RTCIO_GPIO2_CHANNEL;
 constexpr uint32_t POLL_US = 125000;  // Allow a 10 SPS HX711 to convert.
-constexpr uint16_t CONFIRMATIONS = 3;
+constexpr uint16_t CONFIRMATIONS = 9;
+// Nine samples span eight intervals. Match the awake controller's settling time.
+static_assert((CONFIRMATIONS - 1) * POLL_US == SETTLE_MS * 1000);
 constexpr uint16_t MISS_LIMIT = 16;
 constexpr int32_t SIGN_BIT = 1 << 23;
 constexpr uint32_t MAX_COUNT = (1 << 24) - 1;
@@ -32,9 +34,10 @@ bool enabledThisBoot = false;
 
 // Word offsets within the IDF ULP reservation. Keep the counters before
 // the program so they cannot overlap its instructions or RTC_DATA_ATTR.
-enum Word { FALLS, RISES, MISSES, ENTRY };
+enum Word { DIRECTION, STREAK, MISSES, LAST_LOW, LAST_HIGH, ANCHOR_LOW, ANCHOR_HIGH, ENTRY };
 enum Label { ReadBit, CheckMin, CheckMax, Valid, CheckUpper, Unchanged,
-             Lower, Higher, Missing, Wake, Done };
+             Lower, Higher, Candidate, Borrow, Offset, Carry, Compare, Count,
+             Restart, Missing, Wake, Done };
 
 bool configurePins() {
   return rtc_gpio_init(DATA) == ESP_OK &&
@@ -55,9 +58,11 @@ bool configurePins() {
   I_DELAY(8), \
   I_WR_REG_BIT(RTC_GPIO_OUT_W1TC_REG, CLOCK_BIT, 1)
 
-bool loadMonitor(uint32_t lower, uint32_t upper) {
+bool loadMonitor(uint32_t lower, uint32_t upper, uint32_t stabilityCounts) {
   const uint16_t lowerHigh = lower >> 16, lowerLow = lower & 0xffff;
   const uint16_t upperHigh = upper >> 16, upperLow = upper & 0xffff;
+  const uint16_t stabilityHigh = stabilityCounts >> 16, stabilityLow = stabilityCounts & 0xffff;
+  const uint16_t spanHigh = (2 * stabilityCounts) >> 16, spanLow = (2 * stabilityCounts) & 0xffff;
   const ulp_insn_t program[] = {
       // The S3 gates the RTC IO clock between ULP runs. DOUT stays held
       // as an input. Release the clock output only for a complete frame.
@@ -109,41 +114,79 @@ bool loadMonitor(uint32_t lower, uint32_t upper) {
       // Flip the sign bit to compare the full signed 24-bit reading with
       // the inclusive quiet interval using only unsigned 16-bit branches.
       I_ADDI(R2, R2, 128),
-      I_ANDI(R0, R2, 255),
+      I_ANDI(R2, R2, 255),
+      I_ST(R2, R3, LAST_HIGH),
+      I_ST(R1, R3, LAST_LOW),
+      I_MOVR(R0, R2),
       M_BL(Lower, lowerHigh),
       M_BG(CheckUpper, lowerHigh),
       I_MOVR(R0, R1),
       M_BL(Lower, lowerLow),
-      I_ANDI(R0, R2, 255),
+      I_MOVR(R0, R2),
       M_LABEL(CheckUpper),
       M_BG(Higher, upperHigh),
       M_BL(Unchanged, upperHigh),
       I_MOVR(R0, R1),
       M_BG(Higher, upperLow),
       M_LABEL(Unchanged),
-      I_ST(R3, R3, FALLS),
-      I_ST(R3, R3, RISES),
+      I_ST(R3, R3, DIRECTION),
+      I_ST(R3, R3, STREAK),
       I_HALT(),
 
-      // Reject isolated spikes and alternating directions. The main CPU
-      // performs its usual settling check on fresh samples after wake.
+      // The first outside sample anchors a candidate. Every following one
+      // must remain on that side AND close to the anchor, not just its neighbor.
       M_LABEL(Lower),
-      I_ST(R3, R3, RISES),
-      I_LD(R0, R3, FALLS),
-      I_ADDI(R0, R0, 1),
-      I_ST(R0, R3, FALLS),
-      M_BL(Done, CONFIRMATIONS),
-      M_BX(Wake),
+      I_MOVI(R0, 1),
+      M_BX(Candidate),
       M_LABEL(Higher),
-      I_ST(R3, R3, FALLS),
-      I_LD(R0, R3, RISES),
+      I_MOVI(R0, 2),
+      M_LABEL(Candidate),
+      I_LD(R1, R3, DIRECTION),
+      I_ST(R0, R3, DIRECTION),
+      I_SUBR(R0, R1, R0),
+      M_BG(Restart, 0),
+
+      // Test 0 <= sample - anchor + tolerance <= 2*tolerance. Keep the
+      // full difference in R2:R1. A negative result wraps above the span.
+      I_LD(R0, R3, ANCHOR_HIGH),
+      I_SUBR(R2, R2, R0),
+      I_LD(R1, R3, LAST_LOW),
+      I_LD(R0, R3, ANCHOR_LOW),
+      I_SUBR(R1, R1, R0),
+      M_BXF(Borrow),
+      M_BX(Offset),
+      M_LABEL(Borrow),
+      I_SUBI(R2, R2, 1),
+      M_LABEL(Offset),
+      I_ADDI(R2, R2, stabilityHigh),
+      I_ADDI(R1, R1, stabilityLow),
+      M_BXF(Carry),
+      M_BX(Compare),
+      M_LABEL(Carry),
+      I_ADDI(R2, R2, 1),
+      M_LABEL(Compare),
+      I_MOVR(R0, R2),
+      M_BG(Restart, spanHigh),
+      M_BL(Count, spanHigh),
+      I_MOVR(R0, R1),
+      M_BG(Restart, spanLow),
+      M_LABEL(Count),
+      I_LD(R0, R3, STREAK),
       I_ADDI(R0, R0, 1),
-      I_ST(R0, R3, RISES),
+      I_ST(R0, R3, STREAK),
       M_BL(Done, CONFIRMATIONS),
       M_BX(Wake),
+      M_LABEL(Restart),
+      I_LD(R0, R3, LAST_LOW),
+      I_ST(R0, R3, ANCHOR_LOW),
+      I_LD(R0, R3, LAST_HIGH),
+      I_ST(R0, R3, ANCHOR_HIGH),
+      I_MOVI(R0, 1),
+      I_ST(R0, R3, STREAK),
+      I_HALT(),
       M_LABEL(Missing),
-      I_ST(R3, R3, FALLS),
-      I_ST(R3, R3, RISES),
+      I_ST(R3, R3, DIRECTION),
+      I_ST(R3, R3, STREAK),
       I_LD(R0, R3, MISSES),
       I_ADDI(R0, R0, 1),
       I_ST(R0, R3, MISSES),
@@ -157,22 +200,23 @@ bool loadMonitor(uint32_t lower, uint32_t upper) {
       M_LABEL(Done),
       I_HALT(),
   };
-  // This conservative bound includes label macros removed by the loader.
-  static_assert(ENTRY * sizeof(uint32_t) + sizeof(program) <= CONFIG_ULP_COPROC_RESERVE_MEM);
+  // IDF checks the RTC reservation after removing label and branch tokens.
+  // The macro array in main RAM is larger than the actual ULP program.
   size_t words = sizeof(program) / sizeof(program[0]);
-  return ulp_process_macros_and_load(ENTRY, program, &words) == ESP_OK;
+  const esp_err_t result = ulp_process_macros_and_load(ENTRY, program, &words);
+  return result == ESP_OK && (ENTRY + words) * sizeof(uint32_t) <= CONFIG_ULP_COPROC_RESERVE_MEM;
 }
 #undef HX711_PULSE
 }  // namespace
 
-bool armRowUlp(int32_t rawBaseline, uint32_t thresholdCounts) {
+bool armRowUlp(int32_t rawBaseline, uint32_t thresholdCounts, uint32_t stabilityCounts) {
   if (enabledThisBoot || rawBaseline < -SIGN_BIT || rawBaseline >= SIGN_BIT ||
-      thresholdCounts == 0 || thresholdCounts > MAX_COUNT) return false;
+      thresholdCounts == 0 || thresholdCounts > MAX_COUNT || stabilityCounts >= thresholdCounts) return false;
   const uint32_t center = rawBaseline + SIGN_BIT;
   const uint32_t radius = thresholdCounts - 1;
   const uint32_t lower = center > radius ? center - radius : 0;
   const uint32_t upper = center + radius < MAX_COUNT ? center + radius : MAX_COUNT;
-  if ((lower == 0 && upper == MAX_COUNT) || !loadMonitor(lower, upper)) return false;
+  if ((lower == 0 && upper == MAX_COUNT) || !loadMonitor(lower, upper, stabilityCounts)) return false;
   for (int i = 0; i < ENTRY; ++i) RTC_SLOW_MEM[i] = 0;
   if (configurePins() && ulp_set_wakeup_period(0, POLL_US) == ESP_OK &&
       esp_sleep_enable_ulp_wakeup() == ESP_OK) {
@@ -203,8 +247,14 @@ bool rowUlpSensorFault() {
   return (RTC_SLOW_MEM[MISSES] & 0xffff) >= MISS_LIMIT;
 }
 
+int32_t rowUlpTriggerRaw() {
+  const uint32_t biased = ((RTC_SLOW_MEM[LAST_HIGH] & 0xff) << 16) | (RTC_SLOW_MEM[LAST_LOW] & 0xffff);
+  return static_cast<int32_t>(biased) - SIGN_BIT;
+}
+
 #else
-bool armRowUlp(int32_t, uint32_t) { return false; }
+bool armRowUlp(int32_t, uint32_t, uint32_t) { return false; }
 void stopRowUlp() {}
 bool rowUlpSensorFault() { return false; }
+int32_t rowUlpTriggerRaw() { return 0; }
 #endif

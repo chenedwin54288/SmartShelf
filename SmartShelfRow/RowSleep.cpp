@@ -48,12 +48,14 @@ void sleepUntilChange(const RowController &row, int32_t offset, float countsPerG
   revision = row.state().revision;
   cameraChecks = row.cameraChecks();
   const double raw = offset + double(baseline) * countsPerGram;
-  const double threshold = ceil(fabs(double(countsPerGram)) * CHANGE_GRAMS);
+  const double scale = fabs(double(countsPerGram));
+  const double threshold = ceil(scale * CHANGE_GRAMS);
   if (!std::isfinite(raw) || raw < -8388608.5 || raw >= 8388607.5 ||
       !(threshold >= 1 && threshold <= 16777215)) return;
   if (enableButton(REGISTER_GPIO) && enableButton(RESET_GPIO) &&
       esp_sleep_enable_ext1_wakeup_io(BUTTON_MASK, ESP_EXT1_WAKEUP_ANY_LOW) == ESP_OK &&
-      armRowUlp(static_cast<int32_t>(lround(raw)), static_cast<uint32_t>(threshold))) {
+      armRowUlp(static_cast<int32_t>(lround(raw)), static_cast<uint32_t>(threshold),
+                static_cast<uint32_t>(floor(scale * STABILITY_GRAMS)))) {
     esp_deep_sleep_start();
   }
   esp_sleep_disable_ext1_wakeup_io(BUTTON_MASK);

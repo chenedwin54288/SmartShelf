@@ -94,6 +94,37 @@ void photoAfterRetry(RowMode mode) {
   assert(row.readyForSleep(2000) == (mode == RowMode::LowPower));
 }
 
+void confirmWakeBeforeCamera() {
+  RowController row;
+  row.restore({"fisherman", 20.92f, 0, Alert::Misplaced});
+  row.selectMode(RowMode::LowPower);
+  row.resumeFromSleep(28, 2);  // Preserve actual mass even if the count is zero.
+  assert(row.start(0));
+  for (uint32_t t = 0; t <= 2000; t += 100) {
+    row.sampleWeight(t == 300 ? 126.45f : 28, t);
+    assert(!row.captureDue(t));
+    assert(!row.requestCapture(t));
+  }
+  assert(row.readyForSleep(2000));
+  assert(row.checkedWeight() == 28 && row.cameraChecks() == 2);
+
+  // Wake on removal. Starting the driver must not issue a stale frame
+  // if the packet comes back before the camera is ready.
+  for (uint32_t t = 2100; t <= 3100; t += 100) {
+    row.sampleWeight(0, t);
+    assert(row.captureDue(t) == (t == 3100));
+  }
+  assert(!row.readyForSleep(3100) && row.cameraChecks() == 2);
+  row.sampleWeight(28, 3500);
+  assert(!row.requestCapture(3500));
+  for (uint32_t t = 3600; t <= 4600; t += 100) row.sampleWeight(0, t);
+  assert(row.captureDue(4600));
+  const auto token = row.requestCapture(4600);
+  assert(token && row.cameraChecks() == 3 && !row.captureDue(4600));
+  assert(row.finishCapture(token, frame(nullptr), 4600) == CaptureOutcome::Verification);
+  assert(row.readyForSleep(4600) && row.state().alert == Alert::None);
+}
+
 void experiment(RowMode mode) {
   RowController row;
   row.restore({"cake", 200, 0});
@@ -174,6 +205,7 @@ void experiment(RowMode mode) {
 int main() {
   registration();
   switchDuringCapture();
+  confirmWakeBeforeCamera();
   RowMode parsed;
   assert(!parseMode('X', parsed));
   for (auto mode : {RowMode::Vision, RowMode::Fusion, RowMode::LowPower, RowMode::Weight}) {

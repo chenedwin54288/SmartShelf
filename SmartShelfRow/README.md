@@ -69,7 +69,9 @@ D rounds the measured mass to a unit count and checks the tolerance below. An im
 
 ### Waking C and changing modes
 
-C stays awake while unassigned, paused, awaiting a fresh stable weight or saving an update. The [ULP program](RowUlp.cpp) reads HX711 channel A at gain 128 approximately every 125 ms. Three consecutive readings at least 5 g from the saved baseline in the same direction wake the CPU. It waits for the scale to settle and compares against the last **observed** mass, including a misplaced item. A brief disturbance that has gone away causes no inference. After 16 missing or invalid conversions the row wakes paused for troubleshooting. Check the wiring and send `start`.
+C stays awake while unassigned, paused, awaiting a fresh stable weight or saving an update. The [ULP program](RowUlp.cpp) reads HX711 channel A at gain 128 approximately every 125 ms. A weight wake requires **nine consecutive readings** spanning about one second. Each must be at least 5 g from the last checked mass on the same side of that baseline and within 2 g of the first reading in the group. A larger jump starts a new group. A missing or in-band reading clears it. After 16 consecutive missing or invalid conversions the row wakes paused for troubleshooting. Check the wiring and send `start`.
+
+On a weight wake, `status` shows the baseline, the final ULP reading in grams and its raw HX711 value. The ESP32 checks fresh samples for another second before starting the camera. If the change has already disappeared, the camera stays in standby. The baseline includes the measured mass of a misplaced item even when the confirmed count is zero. A genuine change typically needs at least two seconds of steady weight before a camera check.
 
 [USB disconnects during deep sleep](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/usb-serial-jtag-console.html#deep-sleep). The firmware expects **Register** on D3 to wake and pause, and **Reset** on D4 to clear the assignment. **Verify the wiring first.** On the demo shelf, the button identified as Register produced `Row reset`. Until the cause is resolved, power-cycle that board once C is asleep, reopen Serial Monitor and send `status` or choose a new mode. After a power cycle, C starts paused and the other modes resume monitoring when their assignment is usable. On an ordinary scale wake C resumes automatically. A setup failure leaves C paused for inspection.
 
@@ -146,7 +148,7 @@ A build without `secrets.h` runs the local workflow. With AWS enabled, the devic
 
 ## Local tests
 
-From the repository root, use a C++17 compiler and Python 3 to run the controller, four-mode experiment, photo-selection and cloud tests. The experiment simulates the five events above and C waking from sleep. Physical inference latency, wake timing, Wi-Fi delivery and current draw need bench measurements.
+From the repository root, use a C++17 compiler and Python 3 to run the controller, four-mode experiment, photo-selection, ULP and cloud tests. The experiment simulates the five events above and C waking from sleep. The [ULP tests](../tests/test_ulp.py) replay the wake filter with noisy and settled inputs. Physical inference latency, wake timing, Wi-Fi delivery and current draw need bench measurements.
 
 ```sh
 bash tools/test.sh

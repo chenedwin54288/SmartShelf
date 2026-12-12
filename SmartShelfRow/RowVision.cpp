@@ -290,6 +290,19 @@ bool rowVisionBusy() {
   return capturePending;
 }
 
+void resumeRowVisionStandby() {
+  // The sensor remained powered in software standby. Do not start XCLK
+  // just to put it back to sleep when a disturbance has already gone away.
+  stopCameraClock();
+  cameraState = CameraState::Standby;
+}
+
+const char *rowVisionStatus() {
+  if (cameraState == CameraState::Standby) return "standby";
+  if (cameraState == CameraState::Active) return "enabled";
+  return "unverified";
+}
+
 bool standbyRowVision() {
   // The worker returns both frames before posting the result. Only pollRowVision
   // clears capturePending after receiving it, even for a cancelled observation.
@@ -315,6 +328,13 @@ void pollRowVision(RowController &row, uint32_t now) {
   }
   if (capturePending) return;
 
+  // A ULP wake is a candidate, not permission to start the camera. Recheck
+  // the scale after camera startup before allocating a capture token.
+  if (row.strategy().sleeps && cameraState != CameraState::Active && row.captureDue(now)) {
+    startRowVision();
+    if (cameraState == CameraState::Active) return;
+    // On failure, use the normal unavailable-observation and retry path.
+  }
   const uint32_t token = row.requestCapture(now);
   if (!token) return;
   if (cameraState == CameraState::Active && requests &&

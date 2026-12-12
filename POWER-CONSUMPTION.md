@@ -6,7 +6,7 @@ One [Arduino sketch](SmartShelfRow/SmartShelfRow.ino) runs all four modes on a *
 | --- | --- | --- | --- | --- |
 | `mode a` · Vision | Labels and count in the image | Periodic inference | Powered down | Awake |
 | `mode b` · Fusion | Image checked against mass | Active, triggered by a stable weight change | Active | Awake |
-| `mode c` · Low-power fusion | Same decision as B | Software standby in sleep, active on wake | ULP samples during sleep | Deep sleep between events |
+| `mode c` · Low-power fusion | Same decision as B | Standby until a confirmed change or registration | ULP samples during sleep | Deep sleep between events |
 | `mode d` · Weight | Measured mass divided by unit mass | Software standby, zero inference | Active | Awake |
 
 **B and C have no periodic AI inference.** A manual registration can use the camera. An unclear automatic check can have one retry. The ULP in C samples the scale without running the camera model.
@@ -110,8 +110,10 @@ C inherits B's trigger and decision. The difference is who monitors the shelf be
 
 1. The sketch waits for stable weight, a saved assignment and no pending inference. It lets [RowSync.cpp](SmartShelfRow/RowSync.cpp) finish network work, then puts the camera in standby and stops its clock.
 2. [RowSleep.cpp](SmartShelfRow/RowSleep.cpp) saves the last observed weight, inventory revision and request count in RTC memory. The measured weight matters when a wrong item is present but the confirmed count is zero.
-3. [RowUlp.cpp](SmartShelfRow/RowUlp.cpp) runs a small finite-state-machine program on the ESP32-S3 ultra-low-power coprocessor. It reads 24 bits from the HX711 about every 125 ms. The 25th clock selects channel A at gain 128. Three consecutive changes of at least 5 g in the same direction relative to the baseline wake the CPU. Sixteen missing or invalid conversions cause a separate fault wake.
-4. The CPU restores the saved state, takes fresh samples and checks stability again. A disturbance that has disappeared causes no inference. After any required decision, the row can sleep again. USB disconnects in deep sleep. Fault and control wakes pause monitoring.
+3. [RowUlp.cpp](SmartShelfRow/RowUlp.cpp) reads 24 bits from the HX711 about every 125 ms. The 25th clock selects channel A at gain 128. Nine consecutive readings must stay at least 5 g above or below the baseline and within 2 g of the first candidate. The eight intervals between them span about one second. Direction changes and larger jumps restart the window. A missing or in-band reading breaks the sequence. Sixteen consecutive missing or invalid conversions cause a separate fault wake.
+4. The CPU restores the saved state and checks fresh weight samples for another second. A disturbance that has disappeared leaves the camera in standby. Once the change is confirmed, the driver starts and the controller checks the weight again before requesting a frame. USB disconnects in deep sleep. Fault and control wakes pause monitoring.
+
+For an idle test, record USB reconnects with an untouched empty shelf, then repeat with a stationary packet. Check `status` for the ULP trigger reading, stored baseline and cumulative camera requests. A USB reconnect, an inference request and a photo upload are separate observations. The dashboard alone cannot count wakes. A sustained drift beyond 5 g can still look like an item change.
 
 ### D · Weight only
 
@@ -146,8 +148,23 @@ The 12 December 2026 walkthrough tested different actions in each mode. These ob
 
 Before formal trials, check for platform contact, verify the empty reading and compare a known mass with the camera active and in standby. Resolve the button discrepancy before using the physical wake button. Power consumption still requires a meter run.
 
+### Mode C wake filter retest
+
+The earlier run recorded three extra wakes with a stationary packet and one with an empty shelf. Its ULP accepted three readings on the same side of the threshold, even if they varied widely. That spanned only about 250 ms. The old firmware did not log the triggering values, so the physical cause of those readings is unknown.
+
+With the one-second stability filter, the XIAO recorded **two weight wakes and no unexpected USB reconnects** in one placement and removal trial. The intervals below run from the sleep message to the next USB connection, including wake and USB startup time. The final interval is a minimum observation before the operator was asked to reconnect USB.
+
+| Shelf during sleep | Observation | Next trigger | Confirmed count |
+| --- | --- | --- | --- |
+| Empty | 74 s | Placement, 0.00 g baseline to 24.61 g | 1 |
+| Packet stationary | 111 s | Removal, 24.54 g baseline to −0.98 g | 0 |
+| Empty again | At least 90 s | None | 0 |
+
+Both wakes initially reported camera standby. Placement used two automatic camera requests in one wake, removal used one. Neither produced an inventory alert. The board saved the removal locally and reported a pending AWS acknowledgement before sleeping. The serial log is the source for these observations. The trial does not establish a long-term false wake rate.
+
 ## Tests and simulation
 
+- [ULP tests](tests/test_ulp.py) replay the filter instructions against bursts, missing samples, reversals, slow drift and stable changes across signed and 16-bit boundaries. They check the program fits the RTC reservation. They do not simulate pin timing or power.
 - [Controller tests](tests/row_controller.cpp) cover registration, stale results, settling, alerts and one retry. [Experiment tests](tests/row_experiments.cpp) replay the table above with simulated observations and restore C's state across wakes. The expected automatic request counts are **A 130, B 5, C 5, D 0** with zero simulated inference latency. The Python tests exercise the cloud code with mocks.
 - Run `bash tools/build.sh wokwi`, then open [SmartShelfWokwi](SmartShelfWokwi) in VS Code and start the Wokwi simulator. Connect a TCP Serial Monitor to `localhost:4000` with LF line endings. The [scenario](SmartShelfWokwi/row-scenario.yaml) exercises a virtual scale and buttons.
 - In the simulator, send `vision cake`, `vision cake|cake`, `vision nakd`, `vision empty` or `vision unavailable` **before** changing the scale. These commands set the next observation. B/C still require registration or a weight event. Wokwi keeps C awake and disables AWS. Test deep sleep, real camera performance and current draw on hardware.

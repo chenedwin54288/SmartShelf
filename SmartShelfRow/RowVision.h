@@ -8,6 +8,9 @@
 #include "RowController.h"
 
 void startRowVision();
+// Only after a deep sleep entered with verified sensor standby.
+void resumeRowVisionStandby();
+const char *rowVisionStatus();
 void pollRowVision(RowController &row, uint32_t now);
 
 // Call from the same loop that polls vision. Standby can also be requested
