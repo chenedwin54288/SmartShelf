@@ -22,3 +22,14 @@ Complete each group in order. Keep each commit independently verifiable. Fixture
 - The Wokwi bench firmware compiled for XIAO ESP32-S3 using Espressif Arduino core 4.0.0. The Wokwi circuit pins match the firmware, and the startup log confirmed simulated HX711 readings. The full scenario has passed static validation.
 - SmartShelfRow and CameraWebServer compiled for XIAO ESP32-S3 with core 4.0.0, OPI PSRAM, and the installed SmartShelf Arduino export.
 - Pending checks require an authenticated Wokwi run, a physical bench with the 10 kg load cell and the camera, and a deployed AWS stack.
+
+## Row photo history checkpoints
+
+Use `feature/row-photo-history` from the original `main` at `e37c880`. At each checkpoint, show the project owner the diff and verification results and agree on the commit before starting the next group. Confirm AWS deployment before the physical pilot.
+
+| Status | Suggested commit | Deliverable and verification |
+| --- | --- | --- |
+| In review | `docs(spec): define row photo history` | Archived the experiment and restored the original baseline. Defined R9–R12 and the photo interface. Validated the draw.io pages, photo workflow connectors, and SDD links. The existing C++ row-controller tests and five Python cloud tests passed. |
+| Pending | `feat(firmware): publish row verification photos` | Reuse the stock-check frame and existing MQTT connection. Test periodic and alert selection, frame pairing, invalidated captures, buffer priority, and normal inventory behavior. Build for XIAO ESP32-S3 and Wokwi. |
+| Pending | `feat(aws): store row photos for 24 hours` | Add the IoT rule, private photo table, read routes, and scheduled purge. Exercise duplicate uploads, cross-row access, metadata-only errors, and the exact expiry boundary. Run cloud tests and SAM validation. |
+| Pending | `feat(dashboard): show row photo history` | Add the per-row latest photo and recent history. Verify photo selection and error labels in the browser. On the physical pilot row, verify periodic capture, an alert with a matching JPEG, and the disappearance and deletion of expired records. |

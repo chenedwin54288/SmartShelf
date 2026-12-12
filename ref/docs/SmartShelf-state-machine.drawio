@@ -98,4 +98,63 @@
       </root>
     </mxGraphModel>
   </diagram>
+  <diagram id="row-photo-history" name="Row photo history">
+    <mxGraphModel grid="1" page="1" pageWidth="1180" pageHeight="730">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="SmartShelf row photo history" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=28;fontStyle=1;fontColor=#153457;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="60" y="30" width="1050" height="42" />
+        </mxCell>
+        <mxCell id="subtitle" value="Each ESP32 supplies photos from its existing stock checks. The dashboard reads photos from AWS." style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=15;fontColor=#52637a;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="60" y="74" width="1050" height="28" />
+        </mxCell>
+        <mxCell id="capture" value="&lt;b&gt;Existing stock check&lt;/b&gt;&lt;br&gt;Wait for stable weight. Use one frame for FOMO and photo evidence." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;fillColor=#eef6f3;strokeColor=#669384;fontColor=#203d37;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="425" y="126" width="310" height="86" />
+        </mxCell>
+        <mxCell id="evaluate" value="&lt;b&gt;Evaluate the capture&lt;/b&gt;&lt;br&gt;Match the frame to the accepted check. Select periodic photos and new alerts or errors." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;fillColor=#eef6f3;strokeColor=#669384;fontColor=#203d37;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="425" y="282" width="310" height="100" />
+        </mxCell>
+        <mxCell id="inventory" value="&lt;b&gt;Inventory workflow&lt;/b&gt;&lt;br&gt;Confirm stock and synchronize revisions through the existing AWS flow." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;fillColor=#eaf2ff;strokeColor=#7293c4;fontColor=#153457;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="60" y="282" width="245" height="100" />
+        </mxCell>
+        <mxCell id="release" value="&lt;b&gt;Release the frame&lt;/b&gt;&lt;br&gt;Discard results invalidated by motion or Reset and release routine frames between uploads." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;fillColor=#f4efff;strokeColor=#8d75bb;fontColor=#3d2b60;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="865" y="282" width="245" height="100" />
+        </mxCell>
+        <mxCell id="publish" value="&lt;b&gt;Publish photo event&lt;/b&gt;&lt;br&gt;Send the JPEG, capture time, and reasons over MQTT. Record camera errors even when a JPEG is unavailable." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;fillColor=#eef6f3;strokeColor=#669384;fontColor=#203d37;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="425" y="446" width="310" height="106" />
+        </mxCell>
+        <mxCell id="store" value="&lt;b&gt;Store in AWS&lt;/b&gt;&lt;br&gt;Keep one entry per capture. Compute expiry from the capture time." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;fillColor=#eaf2ff;strokeColor=#7293c4;fontColor=#153457;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="425" y="610" width="310" height="92" />
+        </mxCell>
+        <mxCell id="expire" value="&lt;b&gt;Expire the capture&lt;/b&gt;&lt;br&gt;Hide it and block image requests at 24 hours. Scheduled cleanup deletes the record." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;fillColor=#f4efff;strokeColor=#8d75bb;fontColor=#3d2b60;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="60" y="610" width="245" height="92" />
+        </mxCell>
+        <mxCell id="dashboard" value="&lt;b&gt;Dashboard&lt;/b&gt;&lt;br&gt;Show the latest capture, alerts, and the row’s last 24 hours of history." style="rounded=1;whiteSpace=wrap;html=1;arcSize=16;spacing=8;fontSize=14;fillColor=#eaf2ff;strokeColor=#7293c4;fontColor=#153457;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="865" y="610" width="245" height="92" />
+        </mxCell>
+        <mxCell id="capture-evaluate" value="Matching frame and result" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="capture" target="evaluate">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="evaluate-inventory" value="Stock decision" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="evaluate" target="inventory">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="evaluate-release" value="Stale or between&lt;br&gt;uploads" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="evaluate" target="release">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="evaluate-publish" value="Periodic, alert, or error" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="evaluate" target="publish">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="publish-store" value="Row-scoped MQTT upload" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="publish" target="store">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="store-expire" value="Capture + 24 h" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="store" target="expire">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="store-dashboard" value="Authenticated&lt;br&gt;read" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=12;strokeColor=#52637a;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="store" target="dashboard">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
 </mxfile>
