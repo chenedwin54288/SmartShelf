@@ -44,7 +44,7 @@ bool handleBenchCommand(const char *command) {
   return true;
 }
 
-void startRowVision() {}
+bool startRowVision() { return true; }
 
 void pollRowVision(RowController &row, uint32_t now) {
   if (const uint32_t token = row.requestCapture(now)) {

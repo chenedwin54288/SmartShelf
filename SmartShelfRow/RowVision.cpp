@@ -7,6 +7,7 @@
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
 #include "esp_jpeg_dec.h"
+#include <atomic>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
@@ -40,9 +41,15 @@ struct CaptureResult {
   RowPhoto photo;
 };
 
+struct CaptureRequest {
+  uint32_t stockToken = 0;
+  DetectionRequest detection;
+};
+
 QueueHandle_t requests = nullptr;
 QueueHandle_t results = nullptr;
 bool capturePending = false;
+std::atomic<bool> testCapturePending{false};
 uint8_t *pixels = nullptr;
 RowPhotoSelector photoSelector;
 
@@ -137,7 +144,30 @@ void copyPhoto(const camera_fb_t &frame, RowPhoto &photo) {
   photo.jpegSize = frame.len;
 }
 
-Observation captureObservation(RowPhoto &photo) {
+void collectTestBoxes(const ei_impulse_result_t &inference, DetectionResult &test) {
+  test.inferenceMs = inference.timing.classification;
+  for (size_t i = 0; i < inference.bounding_boxes_count; ++i) {
+    const auto &box = inference.bounding_boxes[i];
+    if (!box.label || !validProductLabel(box.label) ||
+        !(box.value >= EI_CLASSIFIER_OBJECT_DETECTION_THRESHOLD && box.value <= 1) ||
+        box.x >= MODEL_SIDE || box.y >= MODEL_SIDE || !box.width || !box.height) continue;
+    if (test.boxCount == DETECTION_BOX_LIMIT) {
+      test.truncated = true;
+      break;
+    }
+    auto &detection = test.boxes[test.boxCount++];
+    strcpy(detection.label, box.label);
+    detection.confidence = box.value;
+    detection.x = box.x;
+    detection.y = box.y;
+    const size_t availableWidth = MODEL_SIDE - box.x;
+    const size_t availableHeight = MODEL_SIDE - box.y;
+    detection.width = box.width > availableWidth ? availableWidth : box.width;
+    detection.height = box.height > availableHeight ? availableHeight : box.height;
+  }
+}
+
+Observation captureObservation(RowPhoto &photo, DetectionResult *test = nullptr) {
   camera_fb_t *frame = freshFrame();
   photo.capturedAt = rowPhotoTime();
   if (!frame) {
@@ -173,6 +203,10 @@ Observation captureObservation(RowPhoto &photo) {
     photo.error = PhotoError::Inference;
     return {};
   }
+  if (test) {
+    collectTestBoxes(result, *test);
+    return {};
+  }
 
   Observation observation;
   observation.available = true;
@@ -186,9 +220,22 @@ Observation captureObservation(RowPhoto &photo) {
 }
 
 void cameraTask(void *) {
-  uint32_t token;
-  while (xQueueReceive(requests, &token, portMAX_DELAY) == pdTRUE) {
-    CaptureResult result{token, {}, {}};
+  CaptureRequest request;
+  while (xQueueReceive(requests, &request, portMAX_DELAY) == pdTRUE) {
+    if (request.detection.id[0]) {
+      const uint32_t now = rowPhotoTime();
+      if (now && now < request.detection.deadline) {
+        DetectionResult test;
+        test.request = request.detection;
+        test.imageSide = FRAME_SIDE;
+        test.modelSide = MODEL_SIDE;
+        captureObservation(test.photo, &test);
+        offerDetectionResult(test);
+      }
+      testCapturePending.store(false);
+      continue;
+    }
+    CaptureResult result{request.stockToken, {}, {}};
     result.observation = captureObservation(result.photo);
     xQueueSend(results, &result, portMAX_DELAY);
   }
@@ -213,17 +260,17 @@ void finishRowCapture(RowController &row, CaptureResult &result, uint32_t now) {
 }
 }
 
-void startRowVision() {
-  if (!initCamera()) return;
+bool startRowVision() {
+  if (!initCamera()) return false;
   pixels = static_cast<uint8_t *>(
       heap_caps_aligned_alloc(16, FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  requests = xQueueCreate(1, sizeof(uint32_t));
+  requests = xQueueCreate(1, sizeof(CaptureRequest));
   results = xQueueCreate(1, sizeof(CaptureResult));
   if (pixels && requests && results &&
       xTaskCreate(cameraTask, "shelf-camera", 12288, nullptr, 1, nullptr) == pdPASS) {
     Serial.printf("SmartShelf FOMO camera ready (%u x %u)\n",
                   static_cast<unsigned>(MODEL_SIDE), static_cast<unsigned>(MODEL_SIDE));
-    return;
+    return true;
   }
   Serial.println("Could not start the camera worker");
   if (requests) vQueueDelete(requests);
@@ -232,6 +279,15 @@ void startRowVision() {
   requests = results = nullptr;
   pixels = nullptr;
   esp_camera_deinit();
+  return false;
+}
+
+bool queueTestCapture(const DetectionRequest &detection) {
+  if (!requests || testCapturePending.exchange(true)) return false;
+  const CaptureRequest request{0, detection};
+  if (xQueueSend(requests, &request, 0) == pdTRUE) return true;
+  testCapturePending.store(false);
+  return false;
 }
 
 void pollRowVision(RowController &row, uint32_t now) {
@@ -244,7 +300,8 @@ void pollRowVision(RowController &row, uint32_t now) {
 
   const uint32_t token = row.requestCapture(now);
   if (!token) return;
-  if (requests && xQueueSend(requests, &token, 0) == pdTRUE) {
+  const CaptureRequest request{token, {}};
+  if (requests && xQueueSend(requests, &request, 0) == pdTRUE) {
     capturePending = true;
   } else {
     CaptureResult unavailable{token, {}, {}};

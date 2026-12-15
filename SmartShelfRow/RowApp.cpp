@@ -229,7 +229,6 @@ void printFeedback(Feedback feedback) {
 }  // namespace
 
 void startRow(const char *startupMessage) {
-  Serial.begin(115200);
   Serial.println(startupMessage);
   inventoryStoreReady = inventoryStore.begin("shelf-stock");
   if (!inventoryStoreReady) Serial.println("Inventory storage unavailable");
@@ -240,7 +239,8 @@ void startRow(const char *startupMessage) {
     row.restore(stored);
     savedRevision = stored.revision;
   }
-  if (!startRowSync()) Serial.println("AWS sync disabled or unavailable");
+  const bool cameraReady = startRowVision();
+  if (!startRowSync(RowMode::Running, cameraReady)) Serial.println("AWS sync disabled or unavailable");
   if (savedRevision) offerSnapshot(row.state());
   scale.begin(HX711_DATA, HX711_CLOCK);
   registerButton.begin();
@@ -249,7 +249,6 @@ void startRow(const char *startupMessage) {
   if (calibrationStoreReady && calibrationStore.getBytesLength("calibration") == sizeof(calibration)) {
     calibrationStore.getBytes("calibration", &calibration, sizeof(calibration));
   }
-  startRowVision();
 }
 
 void pollRow(RowCommandHandler handleExtraCommand) {

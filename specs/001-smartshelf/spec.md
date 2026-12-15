@@ -20,6 +20,9 @@ Track stock on a shelf with three independent rows. Each row has two product pos
 | R10 | Publish photos from the device over its existing AWS IoT connection. Link the image to the accepted stock check and its capture time. Discard stale results after movement or Reset. If a qualifying check ends in a camera error with no usable JPEG, publish an event with the error and capture time. Inventory decisions and deliveries continue independently of photo uploads. |
 | R11 | The authenticated dashboard shows the latest capture and its reason alongside each row’s inventory. An expandable history shows that row’s recent captures, including alert and error entries. Display an older photo with its own capture time if the latest entry has no usable JPEG. |
 | R12 | Each capture is available for 24 hours from capture. At expiry, hide it from history and block direct JPEG retrieval. Delete expired capture data on the next successful scheduled cleanup run. |
+| R13 | The physical ESP32 selects Test or Running at boot through Serial Monitor. Show the prompt after Wi-Fi connects or after 10 seconds. Accept `test-mode` or `run-mode` for 30 seconds and default to Running. A reboot starts a new selection. |
+| R14 | Running uses the stock workflow and restores saved inventory. Test starts the camera and AWS connection for manual captures. The selected mode applies for the entire boot session. |
+| R15 | The authenticated dashboard offers **Detect once** for a ready Test row. Each request returns the matching JPEG with detection rectangles, labels, confidence and inference time, or reports a failure. Keep Test results in their own 24-hour history. |
 
 The project owner trains the three-item Edge Impulse model separately. The supplied Arduino export provides live camera observations in the row firmware and the CameraWebServer sketch. Deterministic observations exercise the row behavior in host tests and Wokwi. Validate camera accuracy on the physical shelf.
 
@@ -40,3 +43,6 @@ The project owner trains the three-item Edge Impulse model separately. The suppl
 | Reset the row or move an item while an image is being evaluated | The invalidated evaluation produces no photo entry and cannot update inventory. |
 | Disconnect the device, then reconnect with periodic and alert updates due | Local verification continues. A pending alert photo takes priority over a periodic photo, and stale pending photos are discarded. |
 | View a photo just before and at its 24-hour expiry, including from a direct URL | Authenticated users can view it before expiry. At expiry the history and image routes stop returning it, the open dashboard clears it, and scheduled cleanup deletes the record. |
+| Boot with Wi-Fi unavailable or let the prompt expire | The prompt appears after the Wi-Fi wait. The board defaults to Running after the selection window and checks the shelf locally. |
+| Choose Test, capture from the dashboard, then reboot into Running | Test shows the matching frame and detections. Running restores saved inventory and verifies it after the weight settles. |
+| Replay a request, reboot during capture, or let the request expire | The board accepts at most one capture per request. The dashboard identifies the expired or superseded result. |

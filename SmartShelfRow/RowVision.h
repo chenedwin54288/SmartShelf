@@ -1,6 +1,7 @@
 #pragma once
 
-#include "RowController.h"
+#include "RowDetection.h"
 
-void startRowVision();
+bool startRowVision();
 void pollRowVision(RowController &row, uint32_t now);
+bool queueTestCapture(const DetectionRequest &request);

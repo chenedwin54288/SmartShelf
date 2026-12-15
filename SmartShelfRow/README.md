@@ -4,9 +4,9 @@ Each row uses a XIAO ESP32-S3 Sense, an HX711 amplifier with a 10 kg load cell, 
 
 ## Code map
 
-- The sketch starts the row and runs its main loop. The row application handles buttons, calibration, and storage for both sketches. [SmartShelfRow.ino](SmartShelfRow.ino), [RowApp.cpp](RowApp.cpp)
+- The sketch chooses the startup mode. The row application handles buttons, calibration, and storage in Running mode. [SmartShelfRow.ino](SmartShelfRow.ino), [RowMode.cpp](RowMode.cpp), [RowApp.cpp](RowApp.cpp)
 - The row controller decides when to verify stock and how to update inventory from weight and camera results. [RowController.cpp](RowController.cpp)
-- The camera captures frames and runs the model. The photo code selects images for upload, and the sync code sends stock updates and photos to AWS. [RowVision.cpp](RowVision.cpp), [RowPhoto.cpp](RowPhoto.cpp), [RowSync.cpp](RowSync.cpp)
+- The camera captures frames and runs the model in both modes. The photo code selects Running photos, the detection code formats Test results, and the sync worker handles AWS MQTT for the selected mode. [RowVision.cpp](RowVision.cpp), [RowPhoto.cpp](RowPhoto.cpp), [RowDetection.cpp](RowDetection.cpp), [RowSync.cpp](RowSync.cpp)
 
 ## 1. Install the Arduino tools
 
@@ -34,10 +34,16 @@ Connect the load cell to the HX711 excitation and signal terminals using the loa
 
 1. Open [SmartShelfRow.ino](SmartShelfRow.ino) in Arduino IDE.
 2. Plug the board in with a USB data cable. In **Tools**, select **XIAO_ESP32S3**, choose its serial port, set **PSRAM** to **OPI PSRAM**, set **USB Mode** to **Hardware CDC and JTAG**, and set **USB CDC On Boot** to **Enabled**. Click **Upload**.
-3. Open Arduino **Serial Monitor** at **115200 baud**. Select **New Line** as the line ending. If the row already has a product assignment from an earlier test, press **Reset** before calibrating.
+3. Open Arduino **Serial Monitor** at **115200 baud**. Select **New Line** as the line ending. When prompted, send `run-mode`. If the row already has a product assignment from an earlier test, press **Reset** before calibrating.
 4. With the platform empty and still, send `t`. Wait for `Tare sampled`.
 5. Put a known reference mass on the platform and send its weight in grams. For a **200 g** reference, send `c 200`. Wait for `Calibration saved`.
 6. Try the reference mass at both product positions and compare the readings. Remove it and check for a reading near **0 g**. Calibration is saved across restarts and inventory resets.
+
+### Choose a mode on startup
+
+The board opens the Serial menu after Wi-Fi connects or after waiting 10 seconds. You have 30 seconds from the prompt to enter `run-mode` or `test-mode`. The board starts Running automatically when the menu times out. Running works offline and restores the saved assignment and calibration.
+
+Choose `test-mode` to use the camera from the AWS dashboard. Weight sensing, registration, resets, and automatic inventory checks are paused for that boot. To change modes, unplug and reconnect USB to reboot the board when USB is its only power source. Reopen Serial Monitor if it disconnects and enter the other mode at the prompt.
 
 ## 4. Test Register and Reset
 
@@ -48,7 +54,7 @@ Connect the load cell to the HX711 excitation and signal terminals using the loa
 3. Add a second unit of the same product and check that the count reaches two. Remove them one at a time and check that it falls to one, then zero. At zero, the row keeps its product assignment.
 4. Try a different trained product in the assigned row and check for `misplaced`. With a same-weight swap, allow up to the next 30-second check. Press **Reset** before registering a different product.
 
-Check the AWS dashboard for photos from the row’s stock checks. To inspect detection boxes and confidence scores, use **Detect once** in the standalone [CameraWebServer sketch](../CameraWebServer/README.md).
+Check the AWS dashboard for photos from the row’s stock checks. Use the dashboard’s **Test** view with the board in Test mode to inspect detection boxes and confidence scores.
 
 ### Weight thresholds
 
@@ -68,15 +74,21 @@ Open the dashboard in your browser and sign in as `viewer` with the `DashboardPa
 
 The page shows each row’s assigned product, confirmed count, alert, last cloud update, and latest photo. Open **Last 24 hours** to select an earlier capture. Each entry shows when the device took it and why. If a camera error leaves an entry without an image, the row can still show an earlier photo with its original capture time.
 
-The dashboard refreshes every 30 seconds. An assigned row uploads periodic photos from the checks it already performs after the weight settles, plus photos from qualifying alerts. Deploy the updated AWS stack before flashing the photo-enabled firmware. For another deployment, use that stack’s `DashboardUrl`. [Find your dashboard URL](../cloud/README.md#5-open-the-dashboard)
+The Running view refreshes every 30 seconds. An assigned row uploads periodic photos from the checks it performs after the weight settles, plus photos from qualifying alerts. Deploy the updated AWS stack before flashing the firmware. For another deployment, use that stack’s `DashboardUrl`. [Find your dashboard URL](../cloud/README.md#5-open-the-dashboard)
+
+To check the model, boot the board in Test mode, open **Test** on the dashboard, and select its row. When the dashboard says **Camera ready**, click **Detect once**. The returned image shows the FOMO boxes, confidence scores, and inference time. Test captures appear in their own **Last 24 hours** history.
 
 ## STATE MACHINE
 
 ```mermaid
 stateDiagram-v2
     [*] --> Boot
-    Boot --> Unassigned: No saved assignment
-    Boot --> Monitoring: Restore saved assignment
+    Boot --> ModeMenu: Wi-Fi connects or 10 seconds elapse
+    ModeMenu --> Unassigned: Running selected or 30-second timeout, no saved assignment
+    ModeMenu --> Monitoring: Running selected or 30-second timeout, restore saved assignment
+    ModeMenu --> TestReady: Enter test-mode and start camera
+    TestReady --> TestCapture: Receive Detect once request for this boot
+    TestCapture --> TestReady: Return image and FOMO results or an error
 
     Unassigned --> Registering: Press Register with a fresh weight reading
     Registering --> Monitoring: Detect exactly one item weighing at least 20 g

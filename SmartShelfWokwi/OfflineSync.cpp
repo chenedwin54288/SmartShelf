@@ -1,4 +1,4 @@
 #include "RowSync.h"
 
-bool startRowSync() { return false; }
+bool startRowSync(RowMode, bool) { return false; }
 void offerSnapshot(const RowState &) {}

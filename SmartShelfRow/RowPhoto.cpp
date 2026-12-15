@@ -3,10 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace {
-constexpr uint32_t PHOTO_CLOCK_MARGIN_SECONDS = 60;
-
-const char *errorName(PhotoError error) {
+const char *photoErrorName(PhotoError error) {
   switch (error) {
     case PhotoError::None: return "";
     case PhotoError::Capture: return "camera_capture";
@@ -17,6 +14,9 @@ const char *errorName(PhotoError error) {
   }
   return "camera_error";
 }
+
+namespace {
+constexpr uint32_t PHOTO_CLOCK_MARGIN_SECONDS = 60;
 
 bool enteredLowStock(const RowState &before, const RowState &after) {
   return after.product[0] && after.count <= 1 &&
@@ -77,7 +77,7 @@ size_t formatPhotoMetadata(const RowPhoto &photo, const char *id, char *output, 
 
   char error[48] = {};
   if (photo.error != PhotoError::None) {
-    snprintf(error, sizeof(error), ",\"error\":\"%s\"", errorName(photo.error));
+    snprintf(error, sizeof(error), ",\"error\":\"%s\"", photoErrorName(photo.error));
   }
   const int length = snprintf(output, size,
       "{\"schema_version\":1,\"capture_id\":\"%s\",\"captured_at\":%lu,\"revision\":%lu,"

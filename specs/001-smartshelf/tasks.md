@@ -33,3 +33,11 @@ Use `feature/row-photo-history` from the original `main` at `e37c880`. At each c
 | Committed | `feat(firmware): publish row verification photos` | Reused the stock-check frame and existing MQTT connection. Host tests passed for periodic and alert selection, invalidated captures, pending upload priority, metadata, and inventory. Both the XIAO ESP32-S3 release and Wokwi bench built with ESP32 core 4.0.0. Verify the uploaded JPEG against the physical shelf during the pilot. |
 | Committed | `feat(aws): store row photos for 24 hours` | Added the IoT rule, private photo table, authenticated read routes, and scheduled purge. All 13 cloud tests passed, including duplicate uploads, row isolation, error-only records, and the expiry boundary. SAM validation and build passed with artifacts in a temporary directory. |
 | In review | `feat(dashboard): show row photo history` | Added per-row photo panels and history. Chromium fixtures verified photo selection, pagination, errors, expiry, and the mobile layout. The physical pilot still needs deployment, periodic and alert captures from a real row, and verification of expired image deletion. |
+
+## Boot-selected camera testing
+
+| Status | Suggested commit | Deliverable and verification |
+| --- | --- | --- |
+| In review | `feat(firmware): select row mode at boot` | Added the Serial menu and Test capture path. Tested startup commands, offline timeout, and detection message handling on the host. The XIAO ESP32-S3 and Wokwi firmware builds passed. |
+| In review | `feat(aws): handle Test capture requests` | Scoped topics by device, tracked mode and request state, and added 24-hour retention. Tested conditional reservation and completion, expiry, row isolation, and authorization. The SAM template validates and builds. |
+| In review | `feat(dashboard): add boot-selected Test view` | Added row selection, Detect once, overlays and history. Verified the Running and Test views in Chromium with fixtures. The live pilot needs the updated AWS stack and a physical row. |

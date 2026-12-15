@@ -2,6 +2,7 @@
 #include <cstdlib>
 
 #if __has_include("secrets.h")
+#include "RowVision.h"
 #include <Arduino.h>
 #include <PubSubClient.h>
 #include <WiFi.h>
@@ -13,6 +14,7 @@
 
 namespace {
 constexpr uint32_t RETRY_MS = 5000;
+constexpr uint32_t MODE_REPORT_MS = 30000;
 constexpr time_t EARLIEST_VALID_TIME = 1704067200;
 constexpr bool validRowId(const char (&id)[6]) {
   return id[0] == 'r' && id[1] == 'o' && id[2] == 'w' && id[3] == '-' &&
@@ -21,12 +23,21 @@ constexpr bool validRowId(const char (&id)[6]) {
 static_assert(validRowId(ROW_ID), "ROW_ID must be row-1, row-2 or row-3");
 
 QueueHandle_t pendingQueue = nullptr;
+QueueHandle_t detectionResults = nullptr;
 WiFiClientSecure tls;
 PubSubClient mqtt(tls);
 char eventsTopic[40];
 char ackTopic[40];
 uint32_t acknowledged = 0;
 uint32_t sentRevision = 0;
+RowMode selectedMode = RowMode::Running;
+bool wifiStarted = false;
+bool testCameraReady = false;
+char bootId[DETECTION_ID_SIZE];
+char modeTopic[40];
+char detectionRequestTopic[40];
+char detectionResultTopic[40];
+uint32_t lastDetectionSequence = 0;
 
 constexpr size_t PHOTO_CHUNK_BYTES = 4096;
 char photosTopic[40];
@@ -36,7 +47,7 @@ portMUX_TYPE photoLock = portMUX_INITIALIZER_UNLOCKED;
 // PubSubClient encodes a 16-bit remaining length, including the topic.
 static_assert(PHOTO_JPEG_LIMIT + PHOTO_METADATA_LIMIT + 1 + sizeof(photosTopic) + 2 <= UINT16_MAX);
 
-void captureId(char (&id)[33]) {
+void makeId(char (&id)[DETECTION_ID_SIZE]) {
   constexpr char hex[] = "0123456789abcdef";
   uint8_t bytes[16];
   esp_fill_random(bytes, sizeof(bytes));
@@ -47,23 +58,43 @@ void captureId(char (&id)[33]) {
   id[32] = '\0';
 }
 
-bool publishPhoto(const RowPhoto &photo) {
-  char id[33];
-  captureId(id);
-  char metadata[512];
-  const size_t length = formatPhotoMetadata(photo, id, metadata, sizeof(metadata));
-  if (!length) return true;
-
-  if (!mqtt.beginPublish(photosTopic, length + photo.jpegSize, false) ||
+bool publishJpeg(const char *topic, const char *metadata, size_t length, const RowPhoto &photo,
+                 uint32_t deadline = UINT32_MAX) {
+  if (!mqtt.beginPublish(topic, length + photo.jpegSize, false) ||
       mqtt.write(reinterpret_cast<const uint8_t *>(metadata), length) != length) return false;
   for (size_t offset = 0; offset < photo.jpegSize;) {
     const size_t remaining = photo.jpegSize - offset;
     const size_t count = remaining < PHOTO_CHUNK_BYTES ? remaining : PHOTO_CHUNK_BYTES;
-    if (!photo.fresh(static_cast<uint32_t>(time(nullptr))) ||
+    const uint32_t epoch = time(nullptr);
+    if (epoch >= deadline || !photo.fresh(epoch) ||
         mqtt.write(photo.jpeg + offset, count) != count) return false;
     offset += count;
   }
   return mqtt.endPublish() != 0;
+}
+
+bool publishPhoto(const RowPhoto &photo) {
+  char id[DETECTION_ID_SIZE];
+  makeId(id);
+  char metadata[512];
+  const size_t length = formatPhotoMetadata(photo, id, metadata, sizeof(metadata));
+  return !length || publishJpeg(photosTopic, metadata, length, photo);
+}
+
+void processDetectionResult(bool connected, uint32_t epoch) {
+  DetectionResult result;
+  if (!detectionResults || xQueuePeek(detectionResults, &result, 0) != pdTRUE) return;
+  if (!connected && epoch < result.request.deadline) return;
+  if (xQueueReceive(detectionResults, &result, 0) != pdTRUE) return;
+  if (connected && epoch < result.request.deadline) {
+    // cJSON needs extra space while writing into a preallocated buffer.
+    static char metadata[PHOTO_METADATA_LIMIT + 8];
+    const size_t length = formatDetectionResult(result, metadata, sizeof(metadata));
+    if (length && !publishJpeg(detectionResultTopic, metadata, length, result.photo, result.request.deadline)) {
+      tls.stop();
+    }
+  }
+  free(result.photo.jpeg);
 }
 
 void processPendingPhoto(bool connected, uint32_t epoch) {
@@ -90,6 +121,26 @@ void receiveAck(char *topic, uint8_t *payload, unsigned int length) {
   if (revision == sentRevision && revision > acknowledged) acknowledged = revision;
 }
 
+void receiveMessage(char *topic, uint8_t *payload, unsigned int length) {
+  if (selectedMode == RowMode::Running) {
+    receiveAck(topic, payload, length);
+    return;
+  }
+  if (!testCameraReady || strcmp(topic, detectionRequestTopic) != 0) return;
+  DetectionRequest request;
+  const auto epoch = rowPhotoTime();
+  if (!epoch || !parseDetectionRequest(payload, length, request) || strcmp(request.bootId, bootId) != 0 ||
+      request.sequence <= lastDetectionSequence || request.deadline <= epoch || request.deadline - epoch > 35) return;
+  if (queueTestCapture(request)) lastDetectionSequence = request.sequence;
+}
+
+void reportMode() {
+  char message[128];
+  snprintf(message, sizeof(message), "{\"schema_version\":1,\"boot_id\":\"%s\",\"mode\":\"%s\",\"camera_ready\":%s}",
+           bootId, selectedMode == RowMode::Test ? "test" : "running", testCameraReady ? "true" : "false");
+  mqtt.publish(modeTopic, message);
+}
+
 bool publish(const RowState &state) {
   char product[PRODUCT_LABEL_SIZE + 2] = "null";
   if (state.product[0]) snprintf(product, sizeof(product), "\"%s\"", state.product);
@@ -104,23 +155,21 @@ bool publish(const RowState &state) {
 }
 
 void syncTask(void *) {
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   tls.setCACert(AWS_ROOT_CA);
   tls.setCertificate(AWS_DEVICE_CERT);
   tls.setPrivateKey(AWS_DEVICE_PRIVATE_KEY);
   tls.setHandshakeTimeout(10);
   mqtt.setServer(AWS_IOT_ENDPOINT, 8883);
   mqtt.setSocketTimeout(5);
-  mqtt.setCallback(receiveAck);
+  mqtt.setCallback(receiveMessage);
   bool clockStarted = false;
   uint32_t lastConnect = millis() - RETRY_MS;
   uint32_t lastSend = 0;
+  uint32_t lastModeReport = 0;
   RowState pending;
 
   for (;;) {
-    xQueueReceive(pendingQueue, &pending, 0);
+    if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
     const uint32_t now = millis();
     const time_t epoch = time(nullptr);
     if (WiFi.status() == WL_CONNECTED) {
@@ -131,13 +180,19 @@ void syncTask(void *) {
       if (epoch >= EARLIEST_VALID_TIME) {
         if (!mqtt.connected() && now - lastConnect >= RETRY_MS) {
           if (mqtt.connect(ROW_ID)) {
-            if (!mqtt.subscribe(ackTopic, 1)) mqtt.disconnect();
+            const char *topic = selectedMode == RowMode::Running ? ackTopic : detectionRequestTopic;
+            if (!mqtt.subscribe(topic, 1)) mqtt.disconnect();
+            lastModeReport = now - MODE_REPORT_MS;
           }
           lastConnect = millis();
         }
-        if (mqtt.connected() && mqtt.loop() && pending.revision > acknowledged &&
-            (pending.revision != sentRevision || now - lastSend >= RETRY_MS)) {
-          if (publish(pending)) {
+        if (mqtt.connected() && mqtt.loop()) {
+          if (now - lastModeReport >= MODE_REPORT_MS) {
+            reportMode();
+            lastModeReport = now;
+          }
+          if (pendingQueue && pending.revision > acknowledged &&
+              (pending.revision != sentRevision || now - lastSend >= RETRY_MS) && publish(pending)) {
             sentRevision = pending.revision;
             lastSend = millis();
           }
@@ -146,21 +201,46 @@ void syncTask(void *) {
     } else if (mqtt.connected()) {
       tls.stop();
     }
-    processPendingPhoto(mqtt.connected(), static_cast<uint32_t>(time(nullptr)));
+    const auto currentEpoch = static_cast<uint32_t>(time(nullptr));
+    if (selectedMode == RowMode::Running) processPendingPhoto(mqtt.connected(), currentEpoch);
+    else processDetectionResult(mqtt.connected(), currentEpoch);
     vTaskDelay(pdMS_TO_TICKS(50));
   }
 }
 }
 
-bool startRowSync() {
+void startRowNetwork() {
+  if (wifiStarted) return;
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  wifiStarted = true;
+}
+
+bool rowWifiConnected() { return WiFi.status() == WL_CONNECTED; }
+
+bool startRowSync(RowMode mode, bool cameraReady) {
+  startRowNetwork();
+  selectedMode = mode;
+  makeId(bootId);
   snprintf(eventsTopic, sizeof(eventsTopic), "smartshelf/%s/events", ROW_ID);
   snprintf(ackTopic, sizeof(ackTopic), "smartshelf/%s/ack", ROW_ID);
   snprintf(photosTopic, sizeof(photosTopic), "smartshelf/%s/photos", ROW_ID);
-  pendingQueue = xQueueCreate(1, sizeof(RowState));
-  if (!pendingQueue) return false;
+  snprintf(modeTopic, sizeof(modeTopic), "smartshelf/%s/mode", ROW_ID);
+  snprintf(detectionRequestTopic, sizeof(detectionRequestTopic), "smartshelf/%s/detect/request", ROW_ID);
+  snprintf(detectionResultTopic, sizeof(detectionResultTopic), "smartshelf/%s/detect/result", ROW_ID);
+  if (mode == RowMode::Running) {
+    pendingQueue = xQueueCreate(1, sizeof(RowState));
+    if (!pendingQueue) return false;
+  } else if (cameraReady && mqtt.setBufferSize(512)) {
+    detectionResults = xQueueCreate(1, sizeof(DetectionResult));
+  }
+  testCameraReady = mode == RowMode::Test && detectionResults;
   if (xTaskCreate(syncTask, "shelf-sync", 8192, nullptr, 1, nullptr) == pdPASS) return true;
-  vQueueDelete(pendingQueue);
+  if (pendingQueue) vQueueDelete(pendingQueue);
+  if (detectionResults) vQueueDelete(detectionResults);
   pendingQueue = nullptr;
+  detectionResults = nullptr;
   return false;
 }
 
@@ -169,7 +249,7 @@ void offerSnapshot(const RowState &state) {
 }
 
 uint32_t rowPhotoTime() {
-  if (!pendingQueue) return 0;
+  if (!pendingQueue && !detectionResults) return 0;
   const time_t epoch = time(nullptr);
   return epoch >= EARLIEST_VALID_TIME ? static_cast<uint32_t>(epoch) : 0;
 }
@@ -185,9 +265,17 @@ void offerRowPhoto(const RowPhoto &photo) {
   portEXIT_CRITICAL(&photoLock);
   free(discarded.jpeg);
 }
+
+void offerDetectionResult(const DetectionResult &result) {
+  if (detectionResults && xQueueSend(detectionResults, &result, 0) == pdTRUE) return;
+  free(result.photo.jpeg);
+}
 #else
-bool startRowSync() { return false; }
+void startRowNetwork() {}
+bool rowWifiConnected() { return false; }
+bool startRowSync(RowMode, bool) { return false; }
 void offerSnapshot(const RowState &) {}
 uint32_t rowPhotoTime() { return 0; }
 void offerRowPhoto(const RowPhoto &photo) { free(photo.jpeg); }
+void offerDetectionResult(const DetectionResult &result) { free(result.photo.jpeg); }
 #endif
