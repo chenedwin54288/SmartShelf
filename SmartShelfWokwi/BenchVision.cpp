@@ -1,0 +1,53 @@
+#include "BenchVision.h"
+#include "RowVision.h"
+
+#include <Arduino.h>
+#include <cstring>
+
+namespace {
+Observation benchObservation;
+}
+
+bool handleBenchCommand(const char *command) {
+  if (strncmp(command, "vision ", 7) != 0) return false;
+
+  Observation next;
+  const char *input = command + 7;
+  if (strcmp(input, "unavailable") != 0) {
+    next.available = true;
+    if (strcmp(input, "empty") == 0) input += strlen(input);
+    // Pipe separators also allow product labels with spaces.
+    while (*input) {
+      const size_t length = strcspn(input, "|");
+      if (next.count == OBSERVATION_LIMIT || !length || length >= PRODUCT_LABEL_SIZE) {
+        Serial.println("Use vision empty, vision unavailable, or vision label|label");
+        return true;
+      }
+      char *label = next.labels[next.count++];
+      memcpy(label, input, length);
+      if (!validProductLabel(label)) {
+        Serial.println("Invalid product label");
+        return true;
+      }
+      input += length;
+      if (*input == '|') {
+        ++input;
+        if (*input == '\0') {
+          Serial.println("Provide a label after each separator");
+          return true;
+        }
+      }
+    }
+  }
+  benchObservation = next;
+  Serial.println("Bench observation updated");
+  return true;
+}
+
+void startRowVision() {}
+
+void pollRowVision(RowController &row, uint32_t now) {
+  if (const uint32_t token = row.requestCapture(now)) {
+    row.finishCapture(token, benchObservation, millis());
+  }
+}

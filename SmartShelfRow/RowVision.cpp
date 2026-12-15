@@ -1,6 +1,5 @@
 #include "RowVision.h"
 
-#if !SMARTSHELF_BENCH
 #include "RowSync.h"
 #include <Arduino.h>
 #include <SmartShelf_inferencing.h>
@@ -254,4 +253,3 @@ void pollRowVision(RowController &row, uint32_t now) {
     finishRowCapture(row, unavailable, now);
   }
 }
-#endif

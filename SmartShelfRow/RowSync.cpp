@@ -1,18 +1,15 @@
 #include "RowSync.h"
-#include "RowVision.h"
 #include <cstdlib>
 
-#if !defined(SMARTSHELF_SIMULATION) && __has_include("secrets.h")
+#if __has_include("secrets.h")
 #include <Arduino.h>
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <cstring>
 #include <time.h>
-#include "secrets.h"
-#if !SMARTSHELF_BENCH
 #include "esp_random.h"
-#endif
+#include "secrets.h"
 
 namespace {
 constexpr uint32_t RETRY_MS = 5000;
@@ -31,7 +28,6 @@ char ackTopic[40];
 uint32_t acknowledged = 0;
 uint32_t sentRevision = 0;
 
-#if !SMARTSHELF_BENCH
 constexpr size_t PHOTO_CHUNK_BYTES = 4096;
 char photosTopic[40];
 RowPhoto pendingPhoto;
@@ -83,7 +79,6 @@ void processPendingPhoto(bool connected, uint32_t epoch) {
   if (connected && photo.fresh(epoch) && !publishPhoto(photo)) tls.stop();
   free(photo.jpeg);
 }
-#endif
 
 void receiveAck(char *topic, uint8_t *payload, unsigned int length) {
   if (strcmp(topic, ackTopic) != 0 || length == 0 || length > 10) return;
@@ -151,9 +146,7 @@ void syncTask(void *) {
     } else if (mqtt.connected()) {
       tls.stop();
     }
-#if !SMARTSHELF_BENCH
     processPendingPhoto(mqtt.connected(), static_cast<uint32_t>(time(nullptr)));
-#endif
     vTaskDelay(pdMS_TO_TICKS(50));
   }
 }
@@ -162,9 +155,7 @@ void syncTask(void *) {
 bool startRowSync() {
   snprintf(eventsTopic, sizeof(eventsTopic), "smartshelf/%s/events", ROW_ID);
   snprintf(ackTopic, sizeof(ackTopic), "smartshelf/%s/ack", ROW_ID);
-#if !SMARTSHELF_BENCH
   snprintf(photosTopic, sizeof(photosTopic), "smartshelf/%s/photos", ROW_ID);
-#endif
   pendingQueue = xQueueCreate(1, sizeof(RowState));
   if (!pendingQueue) return false;
   if (xTaskCreate(syncTask, "shelf-sync", 8192, nullptr, 1, nullptr) == pdPASS) return true;
@@ -177,7 +168,6 @@ void offerSnapshot(const RowState &state) {
   if (pendingQueue) xQueueOverwrite(pendingQueue, &state);
 }
 
-#if !SMARTSHELF_BENCH
 uint32_t rowPhotoTime() {
   if (!pendingQueue) return 0;
   const time_t epoch = time(nullptr);
@@ -195,13 +185,9 @@ void offerRowPhoto(const RowPhoto &photo) {
   portEXIT_CRITICAL(&photoLock);
   free(discarded.jpeg);
 }
-#endif
 #else
 bool startRowSync() { return false; }
 void offerSnapshot(const RowState &) {}
-#endif
-
-#if defined(SMARTSHELF_SIMULATION) || !__has_include("secrets.h") || SMARTSHELF_BENCH
 uint32_t rowPhotoTime() { return 0; }
 void offerRowPhoto(const RowPhoto &photo) { free(photo.jpeg); }
 #endif

@@ -21,7 +21,7 @@ Track stock on a shelf with three independent rows. Each row has two product pos
 | R11 | The authenticated dashboard shows the latest capture and its reason alongside each row’s inventory. An expandable history shows that row’s recent captures, including alert and error entries. Display an older photo with its own capture time if the latest entry has no usable JPEG. |
 | R12 | Each capture is available for 24 hours from capture. At expiry, hide it from history and block direct JPEG retrieval. Delete expired capture data on the next successful scheduled cleanup run. |
 
-The project owner trains the three-item Edge Impulse model separately. The supplied Arduino export provides live camera observations in the row firmware and the CameraWebServer sketch. Deterministic observations exercise the row behavior in host tests and bench mode. Validate camera accuracy on the physical shelf.
+The project owner trains the three-item Edge Impulse model separately. The supplied Arduino export provides live camera observations in the row firmware and the CameraWebServer sketch. Deterministic observations exercise the row behavior in host tests and Wokwi. Validate camera accuracy on the physical shelf.
 
 ## Acceptance scenarios
 

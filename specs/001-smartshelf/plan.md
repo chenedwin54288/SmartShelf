@@ -3,7 +3,7 @@
 ## Firmware
 
 - Develop a separate `SmartShelfRow` sketch. Use the existing camera and AWS sketches as references. Verify the XIAO pin map against the camera, then document wiring and the calibration procedure.
-- Implement a row controller with a clock, input events, and an observation interface. Each observation carries the stable net weight and a camera result containing detected labels or an unavailable result. Bench mode injects observations through Serial and has its own build setting. The normal build treats an unavailable camera as a failed observation.
+- Implement a row controller with a clock, input events, and an observation interface. Each observation carries the stable net weight and a camera result containing detected labels or an unavailable result. The physical sketch and Wokwi share the row workflow. The Wokwi sketch accepts simulated observations over Serial. The physical sketch treats an unavailable camera as a failed observation.
 - Start with a 500 ms stable window, a further 500 ms hands-off delay, and one retry after 1 second. Treat these as bench defaults and tune the stability and unit-weight tolerances from measured readings. Restart settling if movement occurs during a check. Debounce both buttons and process Reset before other pending input. Use an operation generation to reject late camera results after movement or Reset.
 - Store the assignment, unit weight, confirmed count, alert, revision and pending snapshot together in NVS. Keep physical scale calibration across Reset. A reboot restores the last confirmed state and schedules an initial verification for an assigned row.
 

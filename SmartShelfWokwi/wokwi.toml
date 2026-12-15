@@ -1,5 +1,5 @@
 [wokwi]
 version = 1
-firmware = "build/SmartShelfRow.ino.merged.bin"
-elf = "build/SmartShelfRow.ino.elf"
+firmware = "build/SmartShelfWokwi.ino.merged.bin"
+elf = "build/SmartShelfWokwi.ino.elf"
 rfc2217ServerPort = 4000
