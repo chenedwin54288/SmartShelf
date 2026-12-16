@@ -7,6 +7,34 @@
 namespace RowNetwork {
 constexpr uint32_t STATIC_RETRY_MS = 2000;
 
+// Some full-band scans exceed two seconds. Time the retry from their failure
+// event, and use a separate guard only if the driver never reports a result.
+struct JoinRetry {
+  uint32_t since = 0;
+  bool joining = false;
+  bool firstFailure = true;
+
+  void started(uint32_t at) {
+    joining = true;
+    since = at;
+  }
+  void finished(uint32_t at) {
+    joining = false;
+    since = at;
+  }
+  void disconnected(uint32_t at) {
+    // Arduino-ESP32 4.0.0 retries the first failure once, even when automatic
+    // reconnect is disabled. This flag belongs to the boot, not a single scan.
+    if (firstFailure) {
+      firstFailure = false;
+      started(at);
+    } else {
+      finished(at);
+    }
+  }
+  bool overdue(uint32_t now) const { return joining && now - since >= 10000; }
+};
+
 constexpr uint8_t hotspotHost(const char (&id)[6]) {
   return id[4] == '1' ? 11 : id[4] == '2' ? 12 : 0;
 }

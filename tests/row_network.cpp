@@ -18,4 +18,22 @@ int main() {
   assert(!retryDue(start + 3901, start + 3900, true, true, start + 1900));
   assert(!retryDue(29999, 0, false, true, 100));
   assert(retryDue(30000, 0, false, true, 100));
+
+  JoinRetry join;
+  join.started(0);
+  assert(join.joining && !join.overdue(2000));
+  join.disconnected(2400);  // First failure triggers the core's own retry.
+  assert(join.joining && !join.overdue(4400));
+  join.disconnected(4800);
+  assert(!join.joining && !retryDue(6799, join.since, true, false, 0));
+  assert(retryDue(6800, join.since, true, false, 0));
+  join.started(6800);
+  assert(!join.overdue(9200));
+  join.disconnected(9300);
+  assert(!join.joining && retryDue(11300, join.since, true, false, 0));
+  join.started(start);
+  assert(!join.overdue(start + 9999));
+  assert(join.overdue(start + 10000));
+  join.finished(start + 10100);
+  assert(!join.overdue(start + 20200));
 }

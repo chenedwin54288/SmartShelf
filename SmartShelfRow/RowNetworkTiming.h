@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RowTiming.h"
+#include "RowNetworkConfig.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -18,6 +19,7 @@ struct Event {
 
 inline QueueHandle_t events = nullptr;
 inline RowLinkTiming link;
+inline RowNetwork::JoinRetry join;
 inline uint32_t clockStart = 0;
 inline uint32_t clockWait = 0;
 
@@ -55,6 +57,7 @@ inline void poll() {
         Serial.printf("TIMING t=%lu ms Wi-Fi start\n", (unsigned long)e.at);
         break;
       case Kind::Associated:
+        join.finished(e.at);
         link.connected(e.at);
         Serial.printf("TIMING t=%lu ms Wi-Fi associated after %lu ms (including retries)\n",
                       (unsigned long)e.at, (unsigned long)link.associationMs());
@@ -70,6 +73,10 @@ inline void poll() {
         break;
       case Kind::Disconnected:
         link.disconnected(e.at);
+        // A voluntary leave can be queued just before a new attempt starts.
+        if (e.reason != WIFI_REASON_ASSOC_LEAVE && e.reason != WIFI_REASON_STA_LEAVING) {
+          join.disconnected(e.at);
+        }
         Serial.printf("TIMING t=%lu ms Wi-Fi disconnected | reason=%u\n",
                       (unsigned long)e.at, e.reason);
         break;

@@ -60,7 +60,7 @@ Enable this profile only on the configured `172.20.10.0/28` hotspot. Add `#defin
 | `row-1` | `172.20.10.11` | `255.255.255.240` | `172.20.10.1` |
 | `row-2` | `172.20.10.12` | `255.255.255.240` | `172.20.10.1` |
 
-The firmware applies the address before joining Wi-Fi on every boot and wake. The static profile retries a stalled Wi-Fi connection or IP setup after 2 seconds, including during startup mode selection. It keeps DHCP off on failure. This interval does not cap the time to connect, synchronize the clock, or receive AWS acknowledgements. Deep sleep and ULP monitoring are unchanged.
+The firmware applies the address before joining Wi-Fi on every boot and wake. The static profile waits 2 seconds after a failed Wi-Fi attempt or a stalled IP setup before retrying, including during startup mode selection. An active scan can take longer than 2 seconds. The Arduino core retries the first failure itself. If no scan result arrives for 10 seconds, the firmware restarts the station. DHCP stays off on failure. These timers do not cap clock synchronization or AWS acknowledgement time. Deep sleep and ULP monitoring are unchanged.
 
 Check for the row ID, the expected IP, `DHCP=off`, `Wi-Fi_retry=2000 ms` and an inventory ACK. The phone can still lease either address to another client. If addresses conflict or the hotspot changes subnet, disable the profile and rebuild or use a network with a managed DHCP pool.
 

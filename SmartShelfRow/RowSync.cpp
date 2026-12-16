@@ -248,6 +248,7 @@ bool publish(const RowState &state) {
 void connectWiFi() {
   timing::post(timing::Kind::Begin);
   lastWifiRetry = millis();
+  timing::join.finished(lastWifiRetry);
   wifiConfigured = false;
   if (!WiFi.mode(WIFI_STA)) return;
   WiFi.setAutoReconnect(!STATIC_IP);
@@ -262,9 +263,18 @@ void connectWiFi() {
       return;
     }
   }
-  wifiConfigured = true;
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  if (STATIC_IP) {
+    // WiFi.config already started STA. connect() reports whether the driver
+    // accepted this request, independent of the previous join's status.
+    wifiConfigured = WiFi.STA.connect(WIFI_SSID, WIFI_PASSWORD);
+    if (wifiConfigured) timing::join.started(millis());
+  } else {
+    wifiConfigured = true;
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  }
 }
+
+void reportNetwork();
 
 // Called by the boot menu until it hands the radio to the sync worker.
 bool serviceWiFi(bool allowRetry) {
@@ -274,18 +284,34 @@ bool serviceWiFi(bool allowRetry) {
     lastWifiRetry = now;
     return true;
   }
-  const bool waitingForIp = status == WL_IDLE_STATUS;
-  if (!allowRetry || !RowNetwork::retryDue(now, lastWifiRetry, STATIC_IP,
-                                           waitingForIp, timing::link.associated)) return false;
-  Serial.printf("TIMING t=%lu ms %s Wi-Fi retry | status=%d interval=%lu ms\n",
+  if (!allowRetry) return false;
+  if (STATIC_IP && timing::join.joining) {
+    if (timing::join.overdue(now)) {
+      Serial.println("AWS Wi-Fi scan timed out, restarting station");
+      WiFi.mode(WIFI_OFF);
+      connectWiFi();
+    }
+    return false;
+  }
+  const bool waitingForIp = status == WL_IDLE_STATUS && (!STATIC_IP || WiFi.STA.connected());
+  const uint32_t retryFrom = STATIC_IP ? timing::join.since : lastWifiRetry;
+  if (!RowNetwork::retryDue(now, retryFrom, STATIC_IP, waitingForIp, timing::link.associated)) return false;
+  if (STATIC_IP && wifiConfigured) reportNetwork();
+  Serial.printf("TIMING t=%lu ms %s Wi-Fi retry | status=%d interval=%lu elapsed=%lu ms\n",
                 (unsigned long)now, ROW_ID, int(status),
-                (unsigned long)RowNetwork::retryMs(STATIC_IP, waitingForIp));
+                (unsigned long)RowNetwork::retryMs(STATIC_IP, waitingForIp),
+                (unsigned long)(now - retryFrom));
   lastWifiRetry = now;
-  if (!wifiConfigured || status == WL_STOPPED) {
+  if (!wifiConfigured || status == WL_STOPPED || (STATIC_IP && waitingForIp)) {
+    if (STATIC_IP && waitingForIp) WiFi.mode(WIFI_OFF);
     connectWiFi();
   } else {
     if (waitingForIp) WiFi.disconnect();
-    WiFi.reconnect();
+    const bool accepted = WiFi.reconnect();
+    if (STATIC_IP) {
+      if (accepted) timing::join.started(millis());
+      else timing::join.finished(millis());
+    }
   }
   return false;
 }
