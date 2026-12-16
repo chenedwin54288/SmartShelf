@@ -49,7 +49,18 @@ Choose `test-mode` to use the camera from the AWS dashboard. Weight sensing, reg
 
 The board stays awake during calibration and registration. Once an assigned row is stable and its update is saved, the camera enters standby and Wi-Fi stops before deep sleep. USB Serial disconnects while the ESP32 sleeps. The ULP reads the HX711 about every 125 ms and wakes the ESP32 on a sustained change of at least 5 g. Register and Reset can also wake it. Keep the platform clear of other surfaces so sensor readings reflect the shelf load.
 
-On wake, the main CPU confirms the weight change before starting the camera. Wi-Fi reconnects while the row works locally. After the check, the board has a six-second grace period to drain its AWS update and any qualifying photo before shutting down the radio. An operation already in progress can finish within its configured timeout. If AWS is unreachable, the board offers its latest saved inventory again on the next wake.
+On wake, the main CPU confirms the weight change before starting the camera. Wi-Fi reconnects while the row works locally. The camera returns to standby after inference. Once the row is stable and saved, the board waits up to 15 seconds for its inventory revision and any qualifying photos to be acknowledged. A network call already in progress can finish within its configured timeout. New activity cancels the pending sleep. If AWS is unreachable, the board offers the latest saved inventory again on its next wake.
+
+### Photo delivery in Running mode
+
+Deploy the [photo handler and permissions](../cloud/README.md#update-an-existing-stack-for-photo-acknowledgements) before using the dedicated photo ACK topic. To use an existing device policy that permits only the inventory ACK topic, put `#define SMARTSHELF_SHARED_PHOTO_ACK 1` in your local `secrets.h` and rebuild. The updated handler reads the requested channel from each capture. With the shared option, the updated board can send to the old handler while the stack owner prepares the update. **The old handler cannot acknowledge photos.** The board keeps retrying until it reaches the limit even if the image is already visible.
+
+The network task retains each JPEG, capture ID and timestamp in RAM. It sends at most four times with at least three seconds between attempts. A failed write forces a reconnect. Only a matching receipt for a transmitted capture releases its buffer early. The queue holds three waiting photos and up to three in flight. A full queue logs a drop. When repeated shelf activity prevents sleep, exhausted captures time out six seconds after their final attempt, with a maximum pending age of 120 seconds. Images do not survive deep sleep or a power cycle. A timeout means delivery is unconfirmed.
+
+1. Boot into `run-mode` with an assigned, empty row. Wait for the row to settle before adding a wrong product with its label visible. A direct swap under the 5 g movement threshold can go unnoticed.
+2. Check Serial at 115200 baud for `Alert misplaced` and `Photo queued` with a nonzero JPEG size. The capture ID must stay identical on all `Photo attempt` lines.
+3. Check for both `Inventory ACK` and `Photo ACK` before `Running: entering deep sleep`. Numeric inventory receipts never confirm a photo. For an error-only capture, the ACK confirms the error record and reports zero image bytes.
+4. Confirm a single wrong-product image under **Running → Last 24 hours**. Remove the product, let the alert clear and repeat if needed. An unchanged alert does not request another image.
 
 ## 4. Test Register and Reset
 

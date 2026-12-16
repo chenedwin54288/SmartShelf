@@ -63,7 +63,8 @@ uint8_t RowPhotoSelector::select(CaptureOutcome outcome, const RowState &before,
   return reasons;
 }
 
-size_t formatPhotoMetadata(const RowPhoto &photo, const char *id, char *output, size_t size) {
+size_t formatPhotoMetadata(const RowPhoto &photo, const char *id, char *output, size_t size,
+                           bool sharedAck) {
   constexpr struct { PhotoReason reason; const char *name; } reasonNames[] = {
       {PhotoMisplaced, "misplaced"}, {PhotoReviewRequired, "review_required"},
       {PhotoLowStock, "low_stock"}, {PhotoCameraError, "camera_error"},
@@ -85,9 +86,10 @@ size_t formatPhotoMetadata(const RowPhoto &photo, const char *id, char *output, 
   }
   const int length = snprintf(output, size,
       "{\"schema_version\":1,\"capture_id\":\"%s\",\"captured_at\":%lu,\"revision\":%lu,"
-      "\"reasons\":[%s],\"alert\":\"%s\",\"jpeg_bytes\":%zu%s}\n",
+      "\"reasons\":[%s],\"alert\":\"%s\",\"jpeg_bytes\":%zu%s%s}\n",
       id, static_cast<unsigned long>(photo.capturedAt), static_cast<unsigned long>(photo.revision),
-      reasons, alertName(photo.alert), photo.jpegSize, error);
+      reasons, alertName(photo.alert), photo.jpegSize, error,
+      sharedAck ? ",\"ack_channel\":\"shared\"" : "");
   if (length < 0 || static_cast<size_t>(length) >= size ||
       static_cast<size_t>(length) > PHOTO_METADATA_LIMIT + 1) return 0;
   return static_cast<size_t>(length);

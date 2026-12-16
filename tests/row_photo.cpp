@@ -1,4 +1,5 @@
 #include "../SmartShelfRow/RowPhoto.h"
+#include "../SmartShelfRow/RowPhotoDelivery.h"
 
 #include <cassert>
 #include <cstring>
@@ -62,6 +63,59 @@ void retainsAlertsWhileAwaitingClockSync() {
   assert(clockWrapped.capturedAt == epoch - 2);
 }
 
+void confirmsOnlyTheMatchingCapture() {
+  const char id[] = "0123456789abcdef0123456789abcdef";
+  RowPhoto image;
+  image.reasons = PhotoMisplaced;
+  image.capturedAtMs = 10;
+  image.jpeg = static_cast<uint8_t *>(malloc(8));
+  image.jpegSize = 8;
+  auto *original = image.jpeg;
+  assert(original);
+  RowPhotoDelivery delivery;
+  delivery.begin(image, id);
+  assert(!image.jpeg && delivery.photo.jpeg == original);
+  auto matches = [&](const char *payload, bool shared) {
+    return delivery.matchesAck(reinterpret_cast<const uint8_t *>(payload), strlen(payload), shared);
+  };
+  assert(!matches(id, false));
+  delivery.recordAttempt(10);
+  assert(!matches("717", true));
+  assert(!matches("0123456789abcdef0123456789abcdee", false));
+  assert(!matches("0123456789abcdef0123456789abcdef\n", false));
+  assert(!matches("photo:0123456789abcdef0123456789abcdee", true));
+  assert(!matches("photo:0123456789abcdef0123456789abcdef", false));
+  assert(!matches(id, true));
+  assert(matches(id, false));
+  assert(matches("photo:0123456789abcdef0123456789abcdef", true));
+  delivery.clear();
+  assert(!delivery.active() && !delivery.photo.jpeg && !delivery.due(9999));
+  assert(!matches(id, false));
+}
+
+void boundsRetriesAndSleepWait() {
+  RowPhotoDelivery delivery;
+  RowPhoto image;
+  image.reasons = PhotoMisplaced;
+  const uint32_t start = UINT32_MAX - 500;
+  image.capturedAtMs = start;
+  delivery.begin(image, "0123456789abcdef0123456789abcdef");
+  for (uint32_t i = 0; i < PHOTO_MAX_ATTEMPTS; ++i) {
+    const uint32_t now = start + i * PHOTO_RETRY_MS;
+    assert(delivery.due(now));
+    delivery.recordAttempt(now);
+    assert(!delivery.due(now + PHOTO_RETRY_MS - 1));
+  }
+  assert(!delivery.due(start + 4 * PHOTO_RETRY_MS));
+  assert(!delivery.expired(start + 14999));
+  assert(delivery.expired(start + 15000));
+  // Either missing receipt keeps a stable shelf awake until the deadline.
+  assert(!rowDrainFinished(14999, 8, 7, false));
+  assert(!rowDrainFinished(14999, 8, 8, true));
+  assert(rowDrainFinished(0, 8, 8, false));
+  assert(rowDrainFinished(15000, 8, 7, true));
+}
+
 void framesWireMetadata() {
   const char id[] = "0123456789abcdef0123456789abcdef";
   RowPhoto photo;
@@ -87,6 +141,8 @@ void framesWireMetadata() {
 }
 
 int main() {
+  confirmsOnlyTheMatchingCapture();
+  boundsRetriesAndSleepWait();
   selectsOnlyFinalChecks();
   retainsAlertsWhileAwaitingClockSync();
   framesWireMetadata();

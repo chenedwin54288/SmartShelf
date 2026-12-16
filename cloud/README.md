@@ -152,7 +152,18 @@ After a write succeeds or DynamoDB confirms the revision is already stored or su
 
 ### Row photos and retention
 
-Deploy the updated stack before flashing photo-enabled firmware so the Thing policy permits the device to publish to `smartshelf/<row_id>/photos`. The ESP32 uses its existing MQTT connection to send the capture metadata and the JPEG used for inference. An IoT rule passes the binary payload to the photo ingest Lambda, which stores the capture in a dedicated DynamoDB table. The topic identifies the row, and a duplicate delivery preserves the original record. [AWS IoT Core binary payloads](https://docs.aws.amazon.com/iot/latest/developerguide/binary-payloads.html)
+The ESP32 publishes the capture metadata and inference JPEG to `smartshelf/<row_id>/photos`. An IoT rule passes the binary message and the source row from the topic to `PhotoIngest`. [AWS IoT Core binary payloads](https://docs.aws.amazon.com/iot/latest/developerguide/binary-payloads.html)
+
+After DynamoDB stores the capture, `PhotoIngest` sends one QoS 1 acknowledgement. The capture ID is 32 lowercase hexadecimal characters. The payload is plain ASCII without JSON quotes or a newline.
+
+| Capture metadata | Reply topic | Payload |
+| --- | --- | --- |
+| `ack_channel` absent | `smartshelf/<row_id>/photo-ack` | `<capture_id>` |
+| `"ack_channel":"shared"` | `smartshelf/<row_id>/ack` | `photo:<capture_id>` |
+
+The shared option works with a device policy that already allows the inventory ACK topic. Both routes require the updated Lambda code, its `IOT_ENDPOINT` environment variable and its `iot:Publish` permissions from `template.yaml`. Devices can receive replies only for their own Thing. Inventory replies remain decimal revision numbers. Older firmware can keep publishing captures without listening for photo replies.
+
+When a reply is lost, resend the same capture ID, timestamp, metadata and JPEG. A conditional write preserves the original record and its 24-hour expiry. DynamoDB returns the existing item on a key collision, and the Lambda replies again only if all stored fields and JPEG bytes match. Invalid messages, conflicting captures and failed writes receive no reply. For a capture with a camera error and no JPEG, the reply confirms storage of the error record.
 
 | Route | Response |
 | --- | --- |
@@ -161,7 +172,54 @@ Deploy the updated stack before flashing photo-enabled firmware so the Thing pol
 
 Both routes use the dashboard’s `viewer` login. A capture expires 24 hours after the ESP32 took it. The API stops serving it at expiry, even if the scheduled deletion has yet to run. A cleanup Lambda runs every minute to delete expired records and retries pending deletions in later runs. DynamoDB TTL provides a fallback. [EventBridge Scheduler in AWS SAM](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/using-eventbridge-scheduler.html), [DynamoDB TTL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html)
 
-Running firmware sends the check's JPEG on entry into `misplaced`, `review_required`, or confirmed low stock. A qualifying capture can carry error metadata when the JPEG is unavailable. Uploads are attempted during the wake that produced the alert. To verify the setup, trigger a wrong-product alert and open the matching entry in **Last 24 hours**. Check that its image route returns `404` at expiry and that scheduled cleanup removes the record.
+Running firmware sends the check's JPEG on entry into `misplaced`, `review_required`, or confirmed low stock. To verify delivery, start with an empty registered row, then place a different product on it. Check the board's serial log for a matching photo acknowledgement and open the `misplaced` entry in **Running → Last 24 hours**. A retry of the same capture should leave one entry. Check that its image route returns `404` at expiry and that scheduled cleanup removes the record.
+
+### Update an existing stack for photo acknowledgements
+
+The stack owner needs AWS CLI access to the existing deployment. A dashboard viewer can check stored images only. The steps below target the existing `smartshelf` stack in Stockholm and preserve its current password and IoT endpoint. Verify the account and dashboard URL first. Use a clean build directory to avoid any cached SAM build or saved parameter overrides in the checkout.
+
+From the repository root, use Bash with Python 3.12, AWS CLI and SAM CLI installed. Sign in as described in section 2, then check the deployment target.
+
+```bash
+export AWS_REGION=eu-north-1
+export AWS_DEFAULT_REGION="$AWS_REGION"
+aws sts get-caller-identity
+aws cloudformation describe-stacks --stack-name smartshelf \
+  --query 'Stacks[0].Outputs[?OutputKey==`DashboardUrl`].OutputValue | [0]' --output text
+```
+
+After confirming that the account and URL belong to the intended shelf, upload the packaged code and **prepare a change set for review**. This step does not execute the stack update.
+
+```bash
+stage=$(mktemp -d)
+cp -R cloud/src cloud/template.yaml "$stage/"
+change="photo-ack-$(date +%Y%m%d%H%M%S)"
+(
+  set -eu
+  cd "$stage"
+  sam validate --lint --template-file template.yaml
+  sam build --template-file template.yaml
+  sam package --template-file .aws-sam/build/template.yaml --resolve-s3 \
+    --s3-prefix smartshelf --output-template-file packaged.yaml
+  aws cloudformation create-change-set --stack-name smartshelf \
+    --change-set-name "$change" --change-set-type UPDATE --capabilities CAPABILITY_IAM \
+    --template-body file://packaged.yaml --parameters \
+    ParameterKey=IoTDataEndpoint,UsePreviousValue=true \
+    ParameterKey=DashboardPassword,UsePreviousValue=true
+  aws cloudformation wait change-set-create-complete --stack-name smartshelf --change-set-name "$change"
+  aws cloudformation describe-change-set --stack-name smartshelf --change-set-name "$change" \
+    --query 'Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]' --output table
+)
+```
+
+Review the changes to `PhotoIngest`, its role and the existing row policy. The Lambda functions share a source directory, so packaging can change other function code references. Investigate unexpected replacements, deletions or changes to the API, inventory and photo tables before executing. After review, run the following in the same shell.
+
+```bash
+aws cloudformation execute-change-set --stack-name smartshelf --change-set-name "$change"
+aws cloudformation wait stack-update-complete --stack-name smartshelf
+```
+
+Verify the [wrong-product test](../SmartShelfRow/README.md#photo-delivery-in-running-mode) on one row. A board already using the shared ACK channel needs no further upload.
 
 ### Manual detection protocol
 

@@ -2,6 +2,7 @@
 #include <cstdlib>
 
 #if __has_include("secrets.h")
+#include "RowPhotoDelivery.h"
 #include "RowVision.h"
 #include <Arduino.h>
 #include <PubSubClient.h>
@@ -13,9 +14,14 @@
 #include "esp_random.h"
 #include "secrets.h"
 
+// Enable during rollout to use the already authorized inventory ACK topic.
+#ifndef SMARTSHELF_SHARED_PHOTO_ACK
+#define SMARTSHELF_SHARED_PHOTO_ACK 0
+#endif
+
 namespace {
 constexpr uint32_t RETRY_MS = 5000;
-constexpr uint32_t DRAIN_MS = 6000;
+constexpr bool SHARED_PHOTO_ACK = SMARTSHELF_SHARED_PHOTO_ACK != 0;
 constexpr uint32_t MODE_REPORT_MS = 30000;
 constexpr time_t EARLIEST_VALID_TIME = 1704067200;
 constexpr bool validRowId(const char (&id)[6]) {
@@ -54,8 +60,11 @@ uint32_t lastDetectionSequence = 0;
 
 constexpr size_t PHOTO_CHUNK_BYTES = 4096;
 char photosTopic[40];
-RowPhoto pendingPhoto;
-portMUX_TYPE photoLock = portMUX_INITIALIZER_UNLOCKED;
+char photoAckTopic[40];
+// The sketch transfers ownership to the network task through this queue.
+// Separate slots keep a second alert from overwriting a photo awaiting ACK.
+QueueHandle_t photosWaiting = nullptr;
+RowPhotoDelivery deliveries[3];
 
 // PubSubClient encodes a 16-bit remaining length, including the topic.
 static_assert(PHOTO_JPEG_LIMIT + PHOTO_METADATA_LIMIT + 1 + sizeof(photosTopic) + 2 <= UINT16_MAX);
@@ -86,14 +95,6 @@ bool publishJpeg(const char *topic, const char *metadata, size_t length, const R
   return mqtt.endPublish() != 0;
 }
 
-bool publishPhoto(const RowPhoto &photo) {
-  char id[DETECTION_ID_SIZE];
-  makeId(id);
-  char metadata[512];
-  const size_t length = formatPhotoMetadata(photo, id, metadata, sizeof(metadata));
-  return !length || publishJpeg(photosTopic, metadata, length, photo);
-}
-
 void processDetectionResult(bool connected, uint32_t epoch) {
   DetectionResult result;
   if (!detectionResults || xQueuePeek(detectionResults, &result, 0) != pdTRUE) return;
@@ -110,20 +111,56 @@ void processDetectionResult(bool connected, uint32_t epoch) {
   free(result.photo.jpeg);
 }
 
-void processPendingPhoto(bool connected, uint32_t epoch) {
-  RowPhoto photo;
-  portENTER_CRITICAL(&photoLock);
-  const uint32_t now = millis();
-  if ((connected && epoch >= EARLIEST_VALID_TIME) || !pendingPhoto.freshSinceCapture(now)) {
-    photo = pendingPhoto;
-    pendingPhoto = {};
-  }
-  portEXIT_CRITICAL(&photoLock);
+bool photosPending() {
+  if (photosWaiting && uxQueueMessagesWaiting(photosWaiting)) return true;
+  for (const auto &delivery : deliveries) if (delivery.active()) return true;
+  return false;
+}
 
-  // Close the transport directly if a write leaves an incomplete MQTT packet.
-  if (connected && epoch >= EARLIEST_VALID_TIME && photo.stampForUpload(epoch, now) &&
-      !publishPhoto(photo)) tls.stop();
-  free(photo.jpeg);
+void processPendingPhotos(bool connected, uint32_t epoch) {
+  for (auto &delivery : deliveries) {
+    const uint32_t now = millis();
+    if (delivery.expired(now)) {
+      Serial.printf("Photo ACK timeout %s | delivery unconfirmed\n", delivery.id);
+      delivery.clear();
+    }
+    if (!delivery.active()) {
+      RowPhoto next;
+      if (xQueueReceive(photosWaiting, &next, 0) != pdTRUE) continue;
+      char id[DETECTION_ID_SIZE];
+      makeId(id);
+      delivery.begin(next, id);
+      Serial.printf("Photo queued %s | revision %lu | %u bytes | alert %s\n", id,
+                    static_cast<unsigned long>(delivery.photo.revision),
+                    static_cast<unsigned>(delivery.photo.jpegSize), alertName(delivery.photo.alert));
+    }
+    if (!connected || epoch < EARLIEST_VALID_TIME || !delivery.due(now)) continue;
+    if (!delivery.photo.stampForUpload(epoch, now)) continue;
+    char metadata[512];
+    const size_t length = formatPhotoMetadata(delivery.photo, delivery.id, metadata,
+                                              sizeof(metadata), SHARED_PHOTO_ACK);
+    delivery.recordAttempt(now);
+    Serial.printf("Photo attempt %u/%u | %s\n", unsigned(delivery.attempts()),
+                  unsigned(PHOTO_MAX_ATTEMPTS), delivery.id);
+    if (!length || !publishJpeg(photosTopic, metadata, length, delivery.photo)) {
+      // A partial MQTT packet cannot be resumed. Keep the JPEG for reconnect.
+      Serial.printf("Photo write failed %s\n", delivery.id);
+      tls.stop();
+    }
+    // Give mqtt.loop() a chance to receive receipts between large writes.
+    return;
+  }
+}
+
+void receivePhotoAck(const uint8_t *payload, unsigned int length) {
+  for (auto &delivery : deliveries) {
+    if (!delivery.matchesAck(payload, length, SHARED_PHOTO_ACK)) continue;
+    Serial.printf("Photo ACK %s | revision %lu | %u bytes\n", delivery.id,
+                  static_cast<unsigned long>(delivery.photo.revision),
+                  static_cast<unsigned>(delivery.photo.jpegSize));
+    delivery.clear();
+    return;
+  }
 }
 
 void receiveAck(char *topic, uint8_t *payload, unsigned int length) {
@@ -133,12 +170,19 @@ void receiveAck(char *topic, uint8_t *payload, unsigned int length) {
     if (payload[i] < '0' || payload[i] > '9') return;
     revision = revision * 10 + payload[i] - '0';
   }
-  if (revision == sentRevision && revision > acknowledged) acknowledged = revision;
+  if (revision == sentRevision && revision > acknowledged) {
+    acknowledged = revision;
+    Serial.printf("Inventory ACK %lu\n", static_cast<unsigned long>(acknowledged));
+  }
 }
 
 void receiveMessage(char *topic, uint8_t *payload, unsigned int length) {
   if (selectedMode == RowMode::Running) {
-    receiveAck(topic, payload, length);
+    if (!strcmp(topic, photoAckTopic) && (!SHARED_PHOTO_ACK || length > 10)) {
+      receivePhotoAck(payload, length);
+    } else {
+      receiveAck(topic, payload, length);
+    }
     return;
   }
   if (!testCameraReady || strcmp(topic, detectionRequestTopic) != 0) return;
@@ -177,13 +221,8 @@ void connectWiFi() {
 
 bool drainFinished(const SyncRequest &request) {
   if (!request.sleepId) return false;
-  const uint32_t now = millis();
-  if (now - request.requestedAt >= DRAIN_MS) return true;
-  if (request.state.revision > acknowledged) return false;
-  portENTER_CRITICAL(&photoLock);
-  const bool hasPhoto = pendingPhoto.reasons != 0;
-  portEXIT_CRITICAL(&photoLock);
-  return !hasPhoto;
+  return rowDrainFinished(millis() - request.requestedAt, request.state.revision,
+                          acknowledged, photosPending());
 }
 
 bool stopNetwork() {
@@ -220,6 +259,9 @@ void syncTask(void *) {
       if (pending.state.revision > acknowledged) {
         Serial.println("AWS acknowledgement pending, retrying saved state on next wake");
       }
+      if (photosPending()) {
+        Serial.println("Photo ACK timeout. Delivery unconfirmed. Unsaved JPEGs will be lost on sleep.");
+      }
       stoppedSleepId.store(pending.sleepId);
       xQueueReceive(pendingQueue, &pending, portMAX_DELAY);
       continue;
@@ -242,7 +284,9 @@ void syncTask(void *) {
         if (!mqtt.connected() && now - lastConnect >= RETRY_MS) {
           if (mqtt.connect(ROW_ID)) {
             const char *topic = selectedMode == RowMode::Running ? ackTopic : detectionRequestTopic;
-            if (!mqtt.subscribe(topic, 1)) mqtt.disconnect();
+            if (!mqtt.subscribe(topic, 1) ||
+                (selectedMode == RowMode::Running && !SHARED_PHOTO_ACK &&
+                 !mqtt.subscribe(photoAckTopic, 1))) mqtt.disconnect();
             lastModeReport = now - MODE_REPORT_MS;
           }
           lastConnect = millis();
@@ -268,7 +312,7 @@ void syncTask(void *) {
     if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
     if (drainFinished(pending)) continue;
     const auto currentEpoch = static_cast<uint32_t>(time(nullptr));
-    if (selectedMode == RowMode::Running) processPendingPhoto(mqtt.connected(), currentEpoch);
+    if (selectedMode == RowMode::Running) processPendingPhotos(mqtt.connected(), currentEpoch);
     else processDetectionResult(mqtt.connected(), currentEpoch);
     vTaskDelay(pdMS_TO_TICKS(50));
   }
@@ -291,12 +335,20 @@ bool startRowSync(RowMode mode, bool cameraReady) {
   snprintf(eventsTopic, sizeof(eventsTopic), "smartshelf/%s/events", ROW_ID);
   snprintf(ackTopic, sizeof(ackTopic), "smartshelf/%s/ack", ROW_ID);
   snprintf(photosTopic, sizeof(photosTopic), "smartshelf/%s/photos", ROW_ID);
+  snprintf(photoAckTopic, sizeof(photoAckTopic), "smartshelf/%s/%s", ROW_ID,
+           SHARED_PHOTO_ACK ? "ack" : "photo-ack");
   snprintf(modeTopic, sizeof(modeTopic), "smartshelf/%s/mode", ROW_ID);
   snprintf(detectionRequestTopic, sizeof(detectionRequestTopic), "smartshelf/%s/detect/request", ROW_ID);
   snprintf(detectionResultTopic, sizeof(detectionResultTopic), "smartshelf/%s/detect/result", ROW_ID);
   if (mode == RowMode::Running) {
+    photosWaiting = xQueueCreate(3, sizeof(RowPhoto));
+    if (!photosWaiting) return false;
     pendingQueue = xQueueCreate(1, sizeof(SyncRequest));
-    if (!pendingQueue) return false;
+    if (!pendingQueue) {
+      vQueueDelete(photosWaiting);
+      photosWaiting = nullptr;
+      return false;
+    }
   } else if (cameraReady && mqtt.setBufferSize(512)) {
     detectionResults = xQueueCreate(1, sizeof(DetectionResult));
   }
@@ -306,6 +358,8 @@ bool startRowSync(RowMode mode, bool cameraReady) {
     return true;
   }
   if (pendingQueue) vQueueDelete(pendingQueue);
+  if (photosWaiting) vQueueDelete(photosWaiting);
+  photosWaiting = nullptr;
   if (detectionResults) vQueueDelete(detectionResults);
   pendingQueue = nullptr;
   detectionResults = nullptr;
@@ -350,17 +404,13 @@ uint32_t rowPhotoTime() {
 }
 
 void offerRowPhoto(const RowPhoto &photo) {
-  const uint32_t now = millis();
-  RowPhoto discarded = photo;
-  portENTER_CRITICAL(&photoLock);
-  const bool queued = pendingQueue && photo.supersedes(pendingPhoto, now);
-  if (queued) {
-    discarded = pendingPhoto;
-    pendingPhoto = photo;
+  if (photosWaiting && photo.freshSinceCapture(millis()) &&
+      xQueueSend(photosWaiting, &photo, 0) == pdTRUE) {
+    resumeRowSync();
+    return;
   }
-  portEXIT_CRITICAL(&photoLock);
-  if (queued) resumeRowSync();
-  free(discarded.jpeg);
+  Serial.println("Photo dropped. Queue full, unavailable or capture expired.");
+  free(photo.jpeg);
 }
 
 void offerDetectionResult(const DetectionResult &result) {

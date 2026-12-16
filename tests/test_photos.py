@@ -1,9 +1,11 @@
 import base64
+from contextlib import ExitStack
 import json
 import os
+from pathlib import Path
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from test_inventory import inventory
 
@@ -24,10 +26,22 @@ def photo_event(row="row-1", jpeg=JPEG, **changes):
 
 
 class DuplicatePhoto(Exception):
-    pass
+    def __init__(self, original):
+        self.response = {"Item": original} if original is not None else {}
 
 
 class PhotoIngestTests(unittest.TestCase):
+    def setUp(self):
+        self.db = Mock()
+        self.db.exceptions = SimpleNamespace(ConditionalCheckFailedException=DuplicatePhoto)
+        self.broker = Mock()
+        clients = {"dynamodb": self.db, "iot-data": self.broker}
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.client = stack.enter_context(patch.object(photos, "aws_client", side_effect=clients.__getitem__))
+        stack.enter_context(patch.object(photos, "time", return_value=NOW))
+        stack.enter_context(patch.dict(os.environ, {"PHOTO_TABLE": "fixture-photos"}))
+
     def test_preserves_firmware_jpeg_and_sets_expiry_from_capture(self):
         item = photos.photo_from_event(photo_event(captured_at=NOW - 30), NOW)
         self.assertEqual(item["row_id"], {"S": "row-1"})
@@ -53,31 +67,94 @@ class PhotoIngestTests(unittest.TestCase):
             photo_event(jpeg_bytes=len(JPEG) + 1), photo_event(jpeg=b"truncated"),
             photo_event(jpeg=b""), photo_event(jpeg=bytes(photos.MAX_JPEG_BYTES + 1)),
             photo_event(error="x" * photos.MAX_METADATA_BYTES),
+            photo_event(capture_id="a" * 31), photo_event(capture_id=CAPTURE_ID.upper()),
+            photo_event(ack_channel="row-3/ack"), photo_event(ack_channel=None), photo_event(ack_channel=True),
         ]
         for event in bad_events:
             with self.subTest(event_size=len(event.get("payload", ""))):
                 self.assertIsNone(photos.photo_from_event(event, NOW))
+                photos.ingest(event, None)
+        self.client.assert_not_called()
         self.assertIsNotNone(photos.photo_from_event(photo_event(captured_at=NOW - 86399), NOW))
 
-    def test_duplicate_delivery_leaves_the_original_item(self):
-        db = Mock()
-        db.exceptions = SimpleNamespace(ConditionalCheckFailedException=DuplicatePhoto)
-        db.put_item.side_effect = [{}, DuplicatePhoto]
-        with patch.object(photos, "aws_client", return_value=db), patch.object(photos, "time", return_value=NOW):
-            with patch.dict(os.environ, {"PHOTO_TABLE": "fixture-photos"}):
-                photos.ingest(photo_event(), None)
-                photos.ingest(photo_event(), None)
-        first, second = (call.kwargs for call in db.put_item.call_args_list)
+    def test_ack_follows_successful_write_and_uses_only_the_source_row(self):
+        event = photo_event("row-2", reasons=["misplaced"], alert="misplaced", row_id="row-1")
+        self.db.put_item.side_effect = lambda **kwargs: self.broker.publish.assert_not_called()
+        photos.ingest(event, None)
+        self.db.put_item.assert_called_once_with(
+            TableName="fixture-photos", Item=photos.photo_from_event(event, NOW),
+            ConditionExpression="attribute_not_exists(photo_key)", ReturnValuesOnConditionCheckFailure="ALL_OLD",
+        )
+        self.broker.publish.assert_called_once_with(
+            topic="smartshelf/row-2/photo-ack", payload=CAPTURE_ID.encode("ascii"), qos=1)
+
+    def test_camera_error_without_jpeg_is_acknowledged_as_a_stored_record(self):
+        event = photo_event("row-3", jpeg=b"", reasons=["camera_error"], error="camera_capture",
+                            ack_channel="shared")
+        photos.ingest(event, None)
+        self.assertNotIn("jpeg", self.db.put_item.call_args.kwargs["Item"])
+        self.broker.publish.assert_called_once_with(
+            topic="smartshelf/row-3/ack", payload=b"photo:" + CAPTURE_ID.encode("ascii"), qos=1)
+
+    def test_retry_after_publish_failure_replies_again_without_replacing_the_photo(self):
+        event = photo_event()
+        original = photos.photo_from_event(event, NOW)
+        self.db.put_item.side_effect = [{}, DuplicatePhoto(original), DuplicatePhoto(original)]
+        self.broker.publish.side_effect = [ConnectionError, {}, {}]
+        with self.assertRaises(ConnectionError):
+            photos.ingest(event, None)
+        photos.ingest(event, None)
+        photos.ingest(photo_event(ack_channel="shared"), None)
+        first, second, third = (request.kwargs for request in self.db.put_item.call_args_list)
         self.assertEqual(first, second)
+        self.assertEqual(first, third)
         self.assertEqual(first["ConditionExpression"], "attribute_not_exists(photo_key)")
+        ack = call(topic="smartshelf/row-1/photo-ack", payload=CAPTURE_ID.encode("ascii"), qos=1)
+        shared = call(topic="smartshelf/row-1/ack", payload=b"photo:" + CAPTURE_ID.encode("ascii"), qos=1)
+        self.assertEqual(self.broker.publish.call_args_list, [ack, ack, shared])
+
+    def test_missing_or_conflicting_existing_capture_never_acknowledged(self):
+        self.db.put_item.side_effect = DuplicatePhoto(photos.photo_from_event(photo_event(), NOW))
+        photos.ingest(photo_event(jpeg=JPEG.replace(b"fixture", b"changed")), None)
+        photos.ingest(photo_event(revision=5, ack_channel="shared"), None)
+        self.db.put_item.side_effect = DuplicatePhoto(None)
+        photos.ingest(photo_event(), None)
+        self.broker.publish.assert_not_called()
+
+    def test_storage_failures_propagate_without_ack(self):
+        self.db.put_item.side_effect = PermissionError
+        with self.assertRaises(PermissionError):
+            photos.ingest(photo_event(), None)
+        self.broker.publish.assert_not_called()
+
+
+class PhotoPolicyTests(unittest.TestCase):
+    def test_device_receives_own_acks_and_lambda_can_only_publish_to_ack_topics(self):
+        template = (Path(__file__).resolve().parents[1] / "cloud" / "template.yaml").read_text()
+        policy = template.split("  RowDevicePolicy:", 1)[1].split("  Ingest:", 1)[0]
+        publish, rest = policy.split("Action: iot:Subscribe")
+        subscribe, receive = rest.split("Action: iot:Receive")
+        for channel in ("ack", "photo-ack"):
+            path = f"/smartshelf/${{!iot:Connection.Thing.ThingName}}/{channel}"
+            self.assertIn(":topicfilter" + path, subscribe)
+            self.assertIn(":topic" + path, receive)
+            self.assertNotIn(path, publish)
+        ingest = template.split("  PhotoIngest:", 1)[1].split("  DetectionIngest:", 1)[0]
+        self.assertIn("IOT_ENDPOINT: !Ref IoTDataEndpoint", ingest)
+        allowed = ingest.split("Action: iot:Publish", 1)[1].split("Events:", 1)[0]
+        resources = {line.strip().split(":topic/")[-1] for line in allowed.splitlines() if "!Sub" in line}
+        self.assertEqual(resources, {f"smartshelf/{row}/{channel}" for row in inventory.ROW_IDS
+                                     for channel in ("ack", "photo-ack")})
 
 
 class PhotoApiTests(unittest.TestCase):
     def setUp(self):
         self.db = Mock()
-        self.enterContext(patch.object(dashboard, "aws_client", return_value=self.db))
-        self.enterContext(patch.object(dashboard, "time", return_value=NOW))
-        self.enterContext(patch.dict(os.environ, {"PHOTO_TABLE": "fixture-photos",
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(dashboard, "aws_client", return_value=self.db))
+        stack.enter_context(patch.object(dashboard, "time", return_value=NOW))
+        stack.enter_context(patch.dict(os.environ, {"PHOTO_TABLE": "fixture-photos",
                                                   "DASHBOARD_PASSWORD": "fixture-password"}))
         self.key = f"{NOW:010d}-{CAPTURE_ID}"
 

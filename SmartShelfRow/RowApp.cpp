@@ -255,6 +255,7 @@ void pollSleep(uint32_t now) {
   if (!parkCamera() || !prepareRowSyncForSleep()) return;
 
   Serial.println("Running: entering deep sleep");
+  Serial.flush();
   if (sleepUntilChange(row, calibration.offset, calibration.countsPerGram)) return;
 
   sleepEnabled = false;

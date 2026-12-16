@@ -77,11 +77,13 @@ Resources:
             Action: iot:Subscribe
             Resource:
               - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/smartshelf/${!iot:Connection.Thing.ThingName}/ack
+              - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/smartshelf/${!iot:Connection.Thing.ThingName}/photo-ack
               - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/smartshelf/${!iot:Connection.Thing.ThingName}/detect/request
           - Effect: Allow
             Action: iot:Receive
             Resource:
               - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/ack
+              - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/photo-ack
               - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/detect/request
   Ingest:
     Type: AWS::Serverless::Function
@@ -147,11 +149,21 @@ Resources:
       Environment:
         Variables:
           PHOTO_TABLE: !Ref PhotoHistory
+          IOT_ENDPOINT: !Ref IoTDataEndpoint
       Policies:
         - Statement:
             - Effect: Allow
               Action: dynamodb:PutItem
               Resource: !GetAtt PhotoHistory.Arn
+            - Effect: Allow
+              Action: iot:Publish
+              Resource:
+                - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-1/photo-ack
+                - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-2/photo-ack
+                - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-3/photo-ack
+                - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-1/ack
+                - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-2/ack
+                - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-3/ack
       Events:
         Capture:
           Type: IoTRule

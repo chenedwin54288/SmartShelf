@@ -1,4 +1,5 @@
 import base64
+from contextlib import ExitStack
 import json
 import os
 import unittest
@@ -38,10 +39,12 @@ class DetectionTests(unittest.TestCase):
                                              TransactionCanceledException=TransactionCanceled)
         self.db.get_item.return_value = {"Item": inventory.encode(TEST_STATE)}
         self.iot = Mock()
-        self.enterContext(patch.object(dashboard, "aws_client", side_effect={"dynamodb": self.db,
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(dashboard, "aws_client", side_effect={"dynamodb": self.db,
                                                                               "iot-data": self.iot}.get))
-        self.enterContext(patch.object(dashboard, "time", return_value=NOW))
-        self.enterContext(patch.dict(os.environ, {"DETECTION_TABLE": "detect", "PHOTO_TABLE": "photos",
+        stack.enter_context(patch.object(dashboard, "time", return_value=NOW))
+        stack.enter_context(patch.dict(os.environ, {"DETECTION_TABLE": "detect", "PHOTO_TABLE": "photos",
                                                  "DASHBOARD_PASSWORD": "fixture-password"}))
 
     def request(self, route=dashboard.START_TEST_ROUTE, action="detect", authenticated=True):

@@ -36,5 +36,6 @@ class RowPhotoSelector {
                  PhotoError error, uint32_t now);
 };
 
-size_t formatPhotoMetadata(const RowPhoto &photo, const char *id, char *output, size_t size);
+size_t formatPhotoMetadata(const RowPhoto &photo, const char *id, char *output, size_t size,
+                           bool sharedAck = false);
 const char *photoErrorName(PhotoError error);

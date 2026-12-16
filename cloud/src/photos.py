@@ -59,7 +59,9 @@ def valid_capture_time(captured_at, now):
             and now - RETENTION_SECONDS < captured_at <= now + MAX_CLOCK_LEAD_SECONDS)
 
 
-def photo_from_event(event, now):
+def parse_capture(event, now):
+    if not isinstance(event, dict):
+        return None
     row_id = event.get("source_row")
     parsed = unpack_photo(event.get("payload"))
     if row_id not in ROW_IDS or parsed is None:
@@ -73,6 +75,7 @@ def photo_from_event(event, now):
     error = metadata.get("error")
     if (
         not isinstance(capture_id, str) or not CAPTURE_ID.fullmatch(capture_id)
+        or ("ack_channel" in metadata and metadata["ack_channel"] != "shared")
         or not valid_capture_time(captured_at, now)
         or type(revision) is not int or not 0 <= revision <= 0xFFFFFFFF
         or not isinstance(reasons, list) or not 1 <= len(reasons) <= len(REASONS)
@@ -96,24 +99,39 @@ def photo_from_event(event, now):
         item["error"] = {"S": error}
     if jpeg:
         item["jpeg"] = {"B": jpeg}
-    return item
+    # The reply route is a transport choice. It must not change the stored capture.
+    if metadata.get("ack_channel") == "shared":
+        return item, f"smartshelf/{row_id}/ack", b"photo:" + capture_id.encode("ascii")
+    return item, f"smartshelf/{row_id}/photo-ack", capture_id.encode("ascii")
+
+
+def photo_from_event(event, now):
+    capture = parse_capture(event, now)
+    return capture[0] if capture else None
 
 
 def ingest(event, _context):
-    item = photo_from_event(event, int(time()))
-    if item is None:
+    capture = parse_capture(event, int(time()))
+    if capture is None:
         print("Rejected invalid SmartShelf photo")
         return
 
+    item, topic, payload = capture
     db = aws_client("dynamodb")
     try:
         db.put_item(
             TableName=os.environ["PHOTO_TABLE"],
             Item=item,
             ConditionExpression="attribute_not_exists(photo_key)",
+            ReturnValuesOnConditionCheckFailure="ALL_OLD",
         )
-    except db.exceptions.ConditionalCheckFailedException:
-        return
+    except db.exceptions.ConditionalCheckFailedException as error:
+        # An earlier write may have succeeded even if its ACK was lost.
+        if error.response.get("Item") != item:
+            print("Rejected conflicting SmartShelf photo")
+            return
+
+    aws_client("iot-data").publish(topic=topic, qos=1, payload=payload)
 
 
 def expired_key(now):
