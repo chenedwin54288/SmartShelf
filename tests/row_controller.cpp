@@ -50,43 +50,76 @@ int main() {
   capture(row, seen({"Apple"}), 4300);
   assert(row.state().count == 1);
 
-  feed(row, 200, 4400, 34200);
-  assert(row.requestCapture(34200) == 0);
-  row.sampleWeight(200, 34300);
-  capture(row, seen({"Orange"}), 34300);
-  assert(row.state().alert == Alert::Misplaced && row.state().count == 1);
+  // An unchanged row stays idle through repeated former verification intervals.
+  feed(row, 200, 4400, 100000);
+  assert(!row.captureDue(100000));
+  assert(row.requestCapture(100000) == 0 && row.readyForSleep(100000));
+  assert(!row.readyForSleep(100501));
 
-  feed(row, 0, 34400, 35400);
-  capture(row, seen({"Apple"}), 35400);
+  feed(row, 250, 100100, 101100);
+  capture(row, seen({"Orange"}), 101100);
+  assert(row.state().alert == Alert::Misplaced && row.state().count == 1);
+  assert(row.checkedWeight() == 250 && row.readyForSleep(101100));
+
+  // Restore the measured baseline, even when it differs from the confirmed stock's mass.
+  RowController wake;
+  wake.restore(row.state());
+  wake.resumeFromSleep(row.checkedWeight());
+  feed(wake, 260, 0, 400);
+  feed(wake, 250, 500, 1500);
+  assert(!wake.captureDue(1500) && wake.readyForSleep(1500));
+  feed(wake, 254, 1600, 2600);
+  assert(!wake.captureDue(2600) && wake.readyForSleep(2600));
+  feed(wake, 255, 2700, 3700);
+  assert(wake.captureDue(3700) && !wake.readyForSleep(3700));
+  const auto awakeCapture = wake.requestCapture(3700);
+  assert(awakeCapture && !wake.readyForSleep(3700));
+  assert(wake.finishCapture(awakeCapture, seen({"Orange"}), 3700) == CaptureOutcome::Verification);
+  assert(wake.checkedWeight() == 255 && wake.readyForSleep(3700));
+
+  feed(row, 0, 101200, 102200);
+  capture(row, seen({"Apple"}), 102200);
   assert(row.state().alert == Alert::Misplaced);
-  feed(row, 0, 35500, 36300);
-  assert(row.requestCapture(36300) == 0);
-  row.sampleWeight(0, 36400);
-  capture(row, {}, 36400);
+  feed(row, 0, 102300, 103100);
+  assert(row.requestCapture(103100) == 0 && !row.readyForSleep(103100));
+  row.sampleWeight(0, 103200);
+  capture(row, {}, 103200);
   assert(row.state().alert == Alert::ReviewRequired && row.state().count == 1);
-  feed(row, 0, 36500, 66400);
-  capture(row, seen({}), 66400);
+  feed(row, 0, 103300, 134000);
+  assert(row.requestCapture(134000) == 0 && row.readyForSleep(134000));
+  feed(row, 200, 134100, 135100);
+  capture(row, seen({"Apple"}), 135100);
+  feed(row, 0, 135200, 136200);
+  capture(row, seen({}), 136200);
   assert(row.assigned() && row.state().count == 0 && row.state().alert == Alert::None);
 
-  feed(row, 200, 66500, 67500);
-  const auto moving = row.requestCapture(67500);
+  feed(row, 200, 136300, 137300);
+  const auto moving = row.requestCapture(137300);
   assert(moving);
-  row.sampleWeight(210, 67600);
-  assert(row.finishCapture(moving, seen({"Apple"}), 67600) == CaptureOutcome::Discarded);
+  row.sampleWeight(210, 137400);
+  assert(row.finishCapture(moving, seen({"Apple"}), 137400) == CaptureOutcome::Discarded);
   assert(row.state().count == 0);
 
-  feed(row, 200, 67700, 68700);
-  const auto resetting = row.requestCapture(68700);
+  feed(row, 200, 137500, 138500);
+  const auto resetting = row.requestCapture(138500);
   assert(resetting);
   const auto oldRevision = row.state().revision;
   row.reset();
-  assert(row.finishCapture(resetting, seen({"Apple"}), 68700) == CaptureOutcome::Discarded);
+  assert(row.finishCapture(resetting, seen({"Apple"}), 138500) == CaptureOutcome::Discarded);
   assert(!row.assigned() && row.state().count == 0 && row.state().revision == oldRevision + 1);
+  assert(!row.readyForSleep(138500));
 
   RowController reboot;
   reboot.restore(row.state());
   assert(reboot.state().revision == row.state().revision);
   assert(!reboot.assigned());
+
+  RowController cold;
+  cold.restore(wake.state());
+  feed(cold, 255, 0, 1000);
+  assert(cold.captureDue(1000) && !cold.readyForSleep(1000));
+  capture(cold, seen({"Orange"}), 1000);
+  assert(!cold.captureDue(1000) && cold.readyForSleep(1000));
 
   RowController slowCamera;
   feed(slowCamera, 200, 0, 1000);

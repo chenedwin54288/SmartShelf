@@ -3,10 +3,13 @@
 #include "RowSync.h"
 #include <Arduino.h>
 #include <SmartShelf_inferencing.h>
+#include "driver/gpio.h"
 #include "edge-impulse-sdk/dsp/image/image.hpp"
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
 #include "esp_jpeg_dec.h"
+#include "esp_rom_gpio.h"
+#include "soc/gpio_sig_map.h"
 #include <atomic>
 #include <climits>
 #include <cstdlib>
@@ -27,6 +30,7 @@ void *ei_calloc(size_t count, size_t size) {
 }
 
 namespace {
+constexpr gpio_num_t CAMERA_XCLK = GPIO_NUM_10;
 constexpr size_t FRAME_SIDE = 240;
 constexpr size_t FRAME_BYTES = FRAME_SIDE * FRAME_SIDE * 3;
 constexpr size_t MODEL_SIDE = EI_CLASSIFIER_INPUT_WIDTH;
@@ -48,12 +52,23 @@ struct CaptureRequest {
 
 QueueHandle_t requests = nullptr;
 QueueHandle_t results = nullptr;
+enum class CameraState { Uninitialized, Active, Standby };
+CameraState cameraState = CameraState::Uninitialized;
 bool capturePending = false;
 std::atomic<bool> testCapturePending{false};
 uint8_t *pixels = nullptr;
 RowPhotoSelector photoSelector;
 
+void stopCameraClock() {
+  // On ESP32-S3, camera deinit may leave the LCD_CAM signal routed to XCLK.
+  esp_rom_gpio_connect_out_signal(CAMERA_XCLK, SIG_GPIO_OUT_IDX, false, false);
+  gpio_set_level(CAMERA_XCLK, 0);
+  gpio_set_direction(CAMERA_XCLK, GPIO_MODE_OUTPUT);
+}
+
 bool initCamera() {
+  if (cameraState == CameraState::Active) return true;
+  cameraState = CameraState::Uninitialized;
   if (!psramFound()) {
     Serial.println("Camera needs OPI PSRAM");
     return false;
@@ -70,7 +85,7 @@ bool initCamera() {
   config.pin_d5 = 12;
   config.pin_d6 = 11;
   config.pin_d7 = 48;
-  config.pin_xclk = 10;
+  config.pin_xclk = CAMERA_XCLK;
   config.pin_pclk = 13;
   config.pin_vsync = 38;
   config.pin_href = 47;
@@ -87,9 +102,35 @@ bool initCamera() {
   config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
 
   const esp_err_t error = esp_camera_init(&config);
-  if (error == ESP_OK) return true;
+  if (error == ESP_OK) {
+    cameraState = CameraState::Active;
+    return true;
+  }
   Serial.printf("Camera init failed: 0x%x\n", static_cast<unsigned>(error));
+  stopCameraClock();
   return false;
+}
+
+bool setSensorStandby(sensor_t *sensor) {
+  if (!sensor || !sensor->set_reg || !sensor->get_reg) return false;
+  int reg, mask;
+  switch (sensor->id.PID) {
+    case OV2640_PID:
+      // The OV2640 driver encodes the sensor bank in the high byte.
+      reg = 0x0109;  // Bank 1, COM2[4]
+      mask = 1 << 4;
+      break;
+    case OV3660_PID:
+    case OV5640_PID:
+      reg = 0x3008;  // SYSTEM CTRL0[6], software power down
+      mask = 1 << 6;
+      break;
+    default:
+      Serial.printf("Unsupported standby sensor PID: 0x%x\n", unsigned(sensor->id.PID));
+      return false;
+  }
+  return sensor->set_reg(sensor, reg, mask, mask) == 0 &&
+         sensor->get_reg(sensor, reg, mask) == mask;
 }
 
 int getImageData(size_t offset, size_t length, float *output) {
@@ -130,7 +171,7 @@ camera_fb_t *freshFrame() {
 }
 
 void copyPhoto(const camera_fb_t &frame, RowPhoto &photo) {
-  if (!photo.capturedAt || frame.format != PIXFORMAT_JPEG || frame.len == 0) return;
+  if (frame.format != PIXFORMAT_JPEG || frame.len == 0) return;
   if (frame.len > PHOTO_JPEG_LIMIT) {
     photo.error = PhotoError::TooLarge;
     return;
@@ -169,6 +210,7 @@ void collectTestBoxes(const ei_impulse_result_t &inference, DetectionResult &tes
 
 Observation captureObservation(RowPhoto &photo, DetectionResult *test = nullptr) {
   camera_fb_t *frame = freshFrame();
+  photo.capturedAtMs = millis();
   photo.capturedAt = rowPhotoTime();
   if (!frame) {
     photo.error = PhotoError::Capture;
@@ -246,15 +288,13 @@ void finishRowCapture(RowController &row, CaptureResult &result, uint32_t now) {
   const RowState before = row.state();
   const auto outcome = row.finishCapture(result.token, result.observation, now);
   auto &photo = result.photo;
-  if (photo.capturedAt) {
-    const auto &after = row.state();
-    photo.reasons = photoSelector.select(outcome, before, after, photo.error, now);
-    if (photo.reasons) {
-      photo.revision = after.revision;
-      photo.alert = after.alert;
-      offerRowPhoto(photo);
-      return;
-    }
+  const auto &after = row.state();
+  photo.reasons = photoSelector.select(outcome, before, after, photo.error, now);
+  if (photo.reasons) {
+    photo.revision = after.revision;
+    photo.alert = after.alert;
+    offerRowPhoto(photo);
+    return;
   }
   free(photo.jpeg);
 }
@@ -262,6 +302,7 @@ void finishRowCapture(RowController &row, CaptureResult &result, uint32_t now) {
 
 bool startRowVision() {
   if (!initCamera()) return false;
+  if (requests) return true;
   pixels = static_cast<uint8_t *>(
       heap_caps_aligned_alloc(16, FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   requests = xQueueCreate(1, sizeof(CaptureRequest));
@@ -278,12 +319,38 @@ bool startRowVision() {
   free(pixels);
   requests = results = nullptr;
   pixels = nullptr;
-  esp_camera_deinit();
+  standbyRowVision();
+  return false;
+}
+
+bool rowVisionBusy() { return capturePending || testCapturePending.load(); }
+
+bool rowVisionActive() { return cameraState == CameraState::Active; }
+
+void resumeRowVisionStandby() {
+  // The sensor remained in software standby while the main CPU slept.
+  stopCameraClock();
+  cameraState = CameraState::Standby;
+}
+
+bool standbyRowVision() {
+  // Drain the result before touching the camera driver, even for a cancelled capture.
+  if (rowVisionBusy()) return false;
+  if (cameraState == CameraState::Standby) return true;
+  if (!initCamera()) return false;
+
+  // The XIAO Sense has no PWDN pin. Configure standby with SCCB and XCLK active.
+  const bool standby = setSensorStandby(esp_camera_sensor_get());
+  const bool stopped = esp_camera_deinit() == ESP_OK;
+  stopCameraClock();
+  cameraState = standby && stopped ? CameraState::Standby : CameraState::Uninitialized;
+  if (cameraState == CameraState::Standby) return true;
+  Serial.println("Camera standby could not be verified");
   return false;
 }
 
 bool queueTestCapture(const DetectionRequest &detection) {
-  if (!requests || testCapturePending.exchange(true)) return false;
+  if (!detection.id[0] || !rowVisionActive() || !requests || testCapturePending.exchange(true)) return false;
   const CaptureRequest request{0, detection};
   if (xQueueSend(requests, &request, 0) == pdTRUE) return true;
   testCapturePending.store(false);
@@ -298,13 +365,17 @@ void pollRowVision(RowController &row, uint32_t now) {
   }
   if (capturePending) return;
 
+  // Camera startup can take time. Sample the scale again before starting the request.
+  if (!rowVisionActive() && row.captureDue(now) && startRowVision()) return;
+
   const uint32_t token = row.requestCapture(now);
   if (!token) return;
   const CaptureRequest request{token, {}};
-  if (requests && xQueueSend(requests, &request, 0) == pdTRUE) {
+  if (rowVisionActive() && requests && xQueueSend(requests, &request, 0) == pdTRUE) {
     capturePending = true;
   } else {
     CaptureResult unavailable{token, {}, {}};
+    unavailable.photo.capturedAtMs = millis();
     unavailable.photo.capturedAt = rowPhotoTime();
     unavailable.photo.error = PhotoError::Capture;
     finishRowCapture(row, unavailable, now);

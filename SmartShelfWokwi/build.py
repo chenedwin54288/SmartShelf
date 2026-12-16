@@ -10,6 +10,7 @@ BOARD = "esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default"
 SHARED_SOURCES = (
     "RowApp.cpp", "RowApp.h", "RowController.cpp", "RowController.h",
     "RowVision.h", "RowSync.h", "RowPhoto.h", "RowMode.h", "RowDetection.h",
+    "RowSleep.h",
 )
 BENCH_SOURCES = (f"{SKETCH_NAME}.ino", "BenchVision.cpp", "BenchVision.h", "OfflineSync.cpp")
 ARTIFACTS = (f"{SKETCH_NAME}.ino.merged.bin", f"{SKETCH_NAME}.ino.elf")

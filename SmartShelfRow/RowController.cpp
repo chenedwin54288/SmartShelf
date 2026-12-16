@@ -4,13 +4,9 @@
 #include <cstring>
 
 namespace {
-constexpr uint32_t STABLE_MS = 500;
-constexpr uint32_t HANDS_OFF_MS = 500;
 constexpr uint32_t WEIGHT_FRESH_MS = 500;
 constexpr uint32_t RETRY_MS = 1000;
 constexpr uint32_t REGISTER_TIMEOUT_MS = 15000;
-constexpr float STABILITY_GRAMS = 2.0f;
-constexpr float CHANGE_GRAMS = 5.0f;
 constexpr float EMPTY_GRAMS = 5.0f;
 constexpr float MIN_UNIT_GRAMS = 20.0f;
 constexpr float UNIT_TOLERANCE = 0.15f;
@@ -41,16 +37,36 @@ void RowController::restore(const RowState &state) {
   state_ = state;
 }
 
+void RowController::resumeFromSleep(float grams) {
+  if (assigned() && std::isfinite(grams)) {
+    checkedWeight_ = grams;
+    hasCheckedWeight_ = true;
+  }
+}
+
 bool RowController::weightFresh(uint32_t now) const {
   return hasWeight_ && now - lastSample_ <= WEIGHT_FRESH_MS;
 }
 
+bool RowController::weightSettled(uint32_t now) const {
+  return weightFresh(now) && now - stableSince_ >= ROW_SETTLE_MS;
+}
+
+bool RowController::needsVerification() const {
+  return assigned() && (!hasCheckedWeight_ || fabsf(grams_ - checkedWeight_) >= ROW_CHANGE_GRAMS);
+}
+
+bool RowController::readyForSleep(uint32_t now) const {
+  return assigned() && idle() && weightSettled(now) && !needsVerification();
+}
+
 void RowController::sampleWeight(float grams, uint32_t now) {
   if (!std::isfinite(grams)) return;
-  if (!weightFresh(now) || fabsf(grams - stabilityAnchor_) > STABILITY_GRAMS) {
+  if (!weightFresh(now) || fabsf(grams - stabilityAnchor_) > ROW_STABILITY_GRAMS) {
     stabilityAnchor_ = grams;
     stableSince_ = now;
     activeToken_ = 0;
+    if (operation_ == Operation::Verify) operation_ = Operation::Idle;
   }
   hasWeight_ = true;
   grams_ = grams;
@@ -91,18 +107,17 @@ void RowController::expireRegistration(uint32_t now) {
   }
 }
 
+bool RowController::captureDue(uint32_t now) const {
+  if (activeToken_ || !weightSettled(now)) return false;
+  if (idle()) return needsVerification();
+  if (operation_ == Operation::Register) return now - operationStarted_ < REGISTER_TIMEOUT_MS;
+  return !retried_ || now - retryStarted_ >= RETRY_MS;
+}
+
 uint32_t RowController::requestCapture(uint32_t now) {
   expireRegistration(now);
-  if (!weightFresh(now)) return 0;
-  if (operation_ == Operation::Idle && assigned() &&
-      (!hasCheckedWeight_ || now - lastCheck_ >= ROW_VERIFICATION_INTERVAL_MS ||
-       fabsf(grams_ - checkedWeight_) >= CHANGE_GRAMS)) {
-    begin(Operation::Verify, now);
-  }
-  if (operation_ == Operation::Idle || activeToken_ ||
-      now - stableSince_ < STABLE_MS + HANDS_OFF_MS ||
-      (retried_ && now - retryStarted_ < RETRY_MS)) return 0;
-
+  if (!captureDue(now)) return 0;
+  if (idle()) begin(Operation::Verify, now);
   if (++nextToken_ == 0) ++nextToken_;
   activeToken_ = nextToken_;
   captureWeight_ = grams_;
@@ -122,7 +137,8 @@ CaptureOutcome RowController::finishCapture(uint32_t token, const Observation &o
   expireRegistration(now);
   if (!token || token != activeToken_) return CaptureOutcome::Discarded;
   activeToken_ = 0;
-  if (!weightFresh(now) || fabsf(grams_ - captureWeight_) > STABILITY_GRAMS) {
+  if (!weightFresh(now) || fabsf(grams_ - captureWeight_) > ROW_STABILITY_GRAMS) {
+    if (operation_ == Operation::Verify) operation_ = Operation::Idle;
     return CaptureOutcome::Discarded;
   }
   if (operation_ == Operation::Register) {
@@ -149,21 +165,20 @@ void RowController::finishRegistration(const Observation &observation) {
   feedback_ = Feedback::Registered;
   hasCheckedWeight_ = true;
   checkedWeight_ = captureWeight_;
-  lastCheck_ = lastSample_;
 }
 
 void RowController::verify(const Observation &observation, uint32_t now) {
   if (validObservation(observation)) {
     for (uint8_t i = 0; i < observation.count; ++i) {
       if (strcmp(state_.product, observation.labels[i]) != 0) {
-        completeCheck(now, state_.count, Alert::Misplaced);
+        completeCheck(state_.count, Alert::Misplaced);
         return;
       }
     }
     const float expected = state_.unitGrams * observation.count;
     const float tolerance = fmaxf(EMPTY_GRAMS, expected * UNIT_TOLERANCE);
     if (observation.count <= ROW_CAPACITY && fabsf(captureWeight_ - expected) <= tolerance) {
-      completeCheck(now, observation.count, Alert::None);
+      completeCheck(observation.count, Alert::None);
       return;
     }
   }
@@ -172,10 +187,10 @@ void RowController::verify(const Observation &observation, uint32_t now) {
     retried_ = true;
     return;
   }
-  completeCheck(now, state_.count, Alert::ReviewRequired);
+  completeCheck(state_.count, Alert::ReviewRequired);
 }
 
-void RowController::completeCheck(uint32_t now, uint8_t count, Alert alert) {
+void RowController::completeCheck(uint8_t count, Alert alert) {
   if (count != state_.count || alert != state_.alert) {
     state_.count = count;
     state_.alert = alert;
@@ -183,7 +198,6 @@ void RowController::completeCheck(uint32_t now, uint8_t count, Alert alert) {
   }
   checkedWeight_ = captureWeight_;
   hasCheckedWeight_ = true;
-  lastCheck_ = now;
   operation_ = Operation::Idle;
 }
 

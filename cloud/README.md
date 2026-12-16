@@ -148,7 +148,7 @@ When inventory changes, the device saves its latest row snapshot locally and pub
 
 The IoT rule routes `smartshelf/+/events` to the ingest Lambda. The Lambda validates the snapshot and checks that its `row_id` agrees with the topic. DynamoDB applies only newer revisions and writes the current row and a history entry in one transaction.
 
-After a write succeeds or DynamoDB confirms the revision is already stored or superseded, the Lambda publishes the incoming revision as decimal text on `smartshelf/<row_id>/ack`. For the example above, the reply is `7` on `smartshelf/row-1/ack`. The board retries until it receives an acknowledgement for the revision it sent. Duplicate messages leave the current row and history intact. If inventory changes several times while the device is offline, it sends the latest snapshot when it reconnects.
+After a write succeeds or DynamoDB confirms the revision is already stored or superseded, the Lambda publishes the incoming revision as decimal text on `smartshelf/<row_id>/ack`. For the example above, the reply is `7` on `smartshelf/row-1/ack`. Running devices give AWS sync a bounded window before turning Wi-Fi off for deep sleep. The board offers its latest saved snapshot again on the next wake. Duplicate messages leave the current row and history intact.
 
 ### Row photos and retention
 
@@ -161,7 +161,7 @@ Deploy the updated stack before flashing photo-enabled firmware so the Thing pol
 
 Both routes use the dashboard’s `viewer` login. A capture expires 24 hours after the ESP32 took it. The API stops serving it at expiry, even if the scheduled deletion has yet to run. A cleanup Lambda runs every minute to delete expired records and retries pending deletions in later runs. DynamoDB TTL provides a fallback. [EventBridge Scheduler in AWS SAM](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/using-eventbridge-scheduler.html), [DynamoDB TTL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html)
 
-To verify a deployed row, register its product and let the weight settle through a periodic check. Compare the image and capture time with the physical shelf. Trigger a wrong-product alert and open the matching entry in **Last 24 hours**. Save a capture’s key for the retention check and verify that its image route returns `404` at expiry and the scheduled cleanup removes the DynamoDB record.
+Running firmware sends the check's JPEG on entry into `misplaced`, `review_required`, or confirmed low stock. A qualifying capture can carry error metadata when the JPEG is unavailable. Uploads are attempted during the wake that produced the alert. To verify the setup, trigger a wrong-product alert and open the matching entry in **Last 24 hours**. Check that its image route returns `404` at expiry and that scheduled cleanup removes the record.
 
 ### Manual detection protocol
 

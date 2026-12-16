@@ -30,6 +30,7 @@ steps:
   - wait-serial: "Product Apple | Count 1 | Alert none"
   - write-serial: "vision Orange\n"
   - wait-serial: "Bench observation updated"
+  - set-control: {part-id: scale, name: load, value: 0.3}
   - wait-serial: "Product Apple | Count 1 | Alert misplaced"
   - write-serial: "vision empty\n"
   - wait-serial: "Bench observation updated"

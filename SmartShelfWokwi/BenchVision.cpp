@@ -45,6 +45,10 @@ bool handleBenchCommand(const char *command) {
 }
 
 bool startRowVision() { return true; }
+bool rowVisionBusy() { return false; }
+bool rowVisionActive() { return false; }
+bool standbyRowVision() { return true; }
+void resumeRowVisionStandby() {}
 
 void pollRowVision(RowController &row, uint32_t now) {
   if (const uint32_t token = row.requestCapture(now)) {

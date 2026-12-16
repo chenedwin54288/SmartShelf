@@ -5,7 +5,9 @@
 constexpr uint8_t ROW_CAPACITY = 2;
 constexpr uint8_t PRODUCT_LABEL_SIZE = 32;
 constexpr uint8_t OBSERVATION_LIMIT = 3;
-constexpr uint32_t ROW_VERIFICATION_INTERVAL_MS = 30000;
+constexpr uint32_t ROW_SETTLE_MS = 1000;
+constexpr float ROW_STABILITY_GRAMS = 2.0f;
+constexpr float ROW_CHANGE_GRAMS = 5.0f;
 
 /*
 None: No alert
@@ -41,13 +43,19 @@ const char *alertName(Alert alert);
 class RowController {
  public:
   void restore(const RowState &state);
+  void resumeFromSleep(float grams);
   const RowState &state() const { return state_; }
   bool assigned() const { return state_.product[0] != '\0'; }
+  bool idle() const { return operation_ == Operation::Idle; }
+  float checkedWeight() const { return checkedWeight_; }
+  bool readyForSleep(uint32_t now) const;
 
   void sampleWeight(float grams, uint32_t now);
   void registerItem(uint32_t now);
   void reset();
 
+  // Check before starting the camera, then read the scale again before requesting a token.
+  bool captureDue(uint32_t now) const;
   // Returns zero until a stable capture can start. Submit the observation
   // with this token after polling any pending button and weight input.
   uint32_t requestCapture(uint32_t now);
@@ -59,9 +67,11 @@ class RowController {
   void begin(Operation operation, uint32_t now);
   void expireRegistration(uint32_t now);
   bool weightFresh(uint32_t now) const;
+  bool weightSettled(uint32_t now) const;
+  bool needsVerification() const;
   bool validObservation(const Observation &observation) const;
   void verify(const Observation &observation, uint32_t now);
-  void completeCheck(uint32_t now, uint8_t count, Alert alert);
+  void completeCheck(uint8_t count, Alert alert);
   void finishRegistration(const Observation &observation);
 
   RowState state_;
@@ -76,7 +86,6 @@ class RowController {
   float captureWeight_ = 0;
   uint32_t stableSince_ = 0;
   uint32_t lastSample_ = 0;
-  uint32_t lastCheck_ = 0;
   uint32_t operationStarted_ = 0;
   uint32_t retryStarted_ = 0;
   uint32_t nextToken_ = 0;

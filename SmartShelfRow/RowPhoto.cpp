@@ -30,39 +30,43 @@ bool RowPhoto::fresh(uint32_t epoch) const {
   return epoch - capturedAt < PHOTO_PENDING_SECONDS;
 }
 
-bool RowPhoto::supersedes(const RowPhoto &pending, uint32_t epoch) const {
-  if (!fresh(epoch)) return false;
-  if (!pending.fresh(epoch)) return true;
-  if (urgent() != pending.urgent()) return urgent();
-  return capturedAt >= pending.capturedAt;
+bool RowPhoto::freshSinceCapture(uint32_t now) const {
+  return reasons && now - capturedAtMs < PHOTO_PENDING_SECONDS * 1000;
+}
+
+bool RowPhoto::supersedes(const RowPhoto &pending, uint32_t now) const {
+  if (!freshSinceCapture(now)) return false;
+  return !pending.freshSinceCapture(now) || now - capturedAtMs <= now - pending.capturedAtMs;
+}
+
+bool RowPhoto::stampForUpload(uint32_t epoch, uint32_t now) {
+  if (!freshSinceCapture(now)) return false;
+  if (!capturedAt) {
+    const uint32_t age = (now - capturedAtMs) / 1000;
+    if (epoch <= age) return false;
+    capturedAt = epoch - age;
+  }
+  return fresh(epoch);
 }
 
 uint8_t RowPhotoSelector::select(CaptureOutcome outcome, const RowState &before, const RowState &after,
-                                PhotoError error, uint32_t now) {
+                                PhotoError error, uint32_t) {
   if (outcome == CaptureOutcome::Discarded || outcome == CaptureOutcome::RetryPending) return 0;
 
   uint8_t reasons = 0;
-  if (outcome == CaptureOutcome::Verification &&
-      (!hasPeriodic_ || now - lastPeriodic_ >= ROW_VERIFICATION_INTERVAL_MS)) {
-    reasons |= PhotoPeriodic;
-    hasPeriodic_ = true;
-    lastPeriodic_ = now;
-  }
   if (before.alert != after.alert) {
     if (after.alert == Alert::Misplaced) reasons |= PhotoMisplaced;
     if (after.alert == Alert::ReviewRequired) reasons |= PhotoReviewRequired;
   }
   if (enteredLowStock(before, after)) reasons |= PhotoLowStock;
-  if (error != PhotoError::None && error != lastError_) reasons |= PhotoCameraError;
-  lastError_ = error;
+  if (reasons && error != PhotoError::None) reasons |= PhotoCameraError;
   return reasons;
 }
 
 size_t formatPhotoMetadata(const RowPhoto &photo, const char *id, char *output, size_t size) {
   constexpr struct { PhotoReason reason; const char *name; } reasonNames[] = {
-      {PhotoPeriodic, "periodic"}, {PhotoMisplaced, "misplaced"},
-      {PhotoReviewRequired, "review_required"}, {PhotoLowStock, "low_stock"},
-      {PhotoCameraError, "camera_error"},
+      {PhotoMisplaced, "misplaced"}, {PhotoReviewRequired, "review_required"},
+      {PhotoLowStock, "low_stock"}, {PhotoCameraError, "camera_error"},
   };
   char reasons[96] = {};
   size_t used = 0;

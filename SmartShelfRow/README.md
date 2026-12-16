@@ -4,7 +4,7 @@ Each row uses a XIAO ESP32-S3 Sense, an HX711 amplifier with a 10 kg load cell, 
 
 ## Code map
 
-- The sketch chooses the startup mode. The row application handles buttons, calibration, and storage in Running mode. [SmartShelfRow.ino](SmartShelfRow.ino), [RowMode.cpp](RowMode.cpp), [RowApp.cpp](RowApp.cpp)
+- The sketch chooses the startup mode. The row application handles buttons, calibration, and storage in Running mode. The ULP reads the load cell during deep sleep. [SmartShelfRow.ino](SmartShelfRow.ino), [RowApp.cpp](RowApp.cpp), [RowSleep.cpp](RowSleep.cpp), [RowUlp.cpp](RowUlp.cpp)
 - The row controller decides when to verify stock and how to update inventory from weight and camera results. [RowController.cpp](RowController.cpp)
 - The camera captures frames and runs the model in both modes. The photo code selects Running photos, the detection code formats Test results, and the sync worker handles AWS MQTT for the selected mode. [RowVision.cpp](RowVision.cpp), [RowPhoto.cpp](RowPhoto.cpp), [RowDetection.cpp](RowDetection.cpp), [RowSync.cpp](RowSync.cpp)
 
@@ -41,20 +41,26 @@ Connect the load cell to the HX711 excitation and signal terminals using the loa
 
 ### Choose a mode on startup
 
-The board opens the Serial menu after Wi-Fi connects or after waiting 10 seconds. You have 30 seconds from the prompt to enter `run-mode` or `test-mode`. The board starts Running automatically when the menu times out. Running works offline and restores the saved assignment and calibration.
+On a cold boot, the board opens the Serial menu after Wi-Fi connects or after waiting 10 seconds. You have 30 seconds from the prompt to enter `run-mode` or `test-mode`. Running is the default and restores the saved assignment and calibration. A wake from deep sleep resumes Running directly.
 
 Choose `test-mode` to use the camera from the AWS dashboard. Weight sensing, registration, resets, and automatic inventory checks are paused for that boot. To change modes, unplug and reconnect USB to reboot the board when USB is its only power source. Reopen Serial Monitor if it disconnects and enter the other mode at the prompt.
+
+### Low-power Running mode
+
+The board stays awake during calibration and registration. Once an assigned row is stable and its update is saved, the camera enters standby and Wi-Fi stops before deep sleep. USB Serial disconnects while the ESP32 sleeps. The ULP reads the HX711 about every 125 ms and wakes the ESP32 on a sustained change of at least 5 g. Register and Reset can also wake it. Keep the platform clear of other surfaces so sensor readings reflect the shelf load.
+
+On wake, the main CPU confirms the weight change before starting the camera. Wi-Fi reconnects while the row works locally. After the check, the board has a six-second grace period to drain its AWS update and any qualifying photo before shutting down the radio. An operation already in progress can finish within its configured timeout. If AWS is unreachable, the board offers its latest saved inventory again on the next wake.
 
 ## 4. Test Register and Reset
 
 ### With real products
 
-1. Check for `SmartShelf FOMO camera ready (160 x 160)` in Serial Monitor. Frame both product positions at the camera angle used to collect the training images.
+1. Frame both product positions at the camera angle used to collect training images. In Running mode, the camera starts when a registration or stock check needs it.
 2. Press **Reset** to clear the row. Place one trained product (`cake`, `fisherman`, or `nakd`) and press **Register**. Leave the platform still until the row shows the product and count one.
 3. Add a second unit of the same product and check that the count reaches two. Remove them one at a time and check that it falls to one, then zero. At zero, the row keeps its product assignment.
-4. Try a different trained product in the assigned row and check for `misplaced`. With a same-weight swap, allow up to the next 30-second check. Press **Reset** before registering a different product.
+4. Remove the assigned item, let the board confirm the removal, then place a different trained product and check for `misplaced`. A swap within the 5 g movement threshold can go undetected. Press **Reset** before registering a different product.
 
-Check the AWS dashboard for photos from the row’s stock checks. Use the dashboard’s **Test** view with the board in Test mode to inspect detection boxes and confidence scores.
+Check the AWS dashboard for photos from new misplaced, review-required, or low-stock alerts. Use the dashboard’s **Test** view with the board in Test mode to inspect detection boxes and confidence scores.
 
 ### Weight thresholds
 
@@ -74,7 +80,7 @@ Open the dashboard in your browser and sign in as `viewer` with the `DashboardPa
 
 The page shows each row’s assigned product, confirmed count, alert, last cloud update, and latest photo. Open **Last 24 hours** to select an earlier capture. Each entry shows when the device took it and why. If a camera error leaves an entry without an image, the row can still show an earlier photo with its original capture time.
 
-The Running view refreshes every 30 seconds. An assigned row uploads periodic photos from the checks it performs after the weight settles, plus photos from qualifying alerts. Deploy the updated AWS stack before flashing the firmware. For another deployment, use that stack’s `DashboardUrl`. [Find your dashboard URL](../cloud/README.md#5-open-the-dashboard)
+The Running dashboard view refreshes every 30 seconds and shows the last synced inventory. Rows take photos for qualifying alerts and attempt upload during the wake that produced them. Use the existing AWS stack with photo and Test support. [Find your dashboard URL](../cloud/README.md#5-open-the-dashboard)
 
 To check the model, boot the board in Test mode, open **Test** on the dashboard, and select its row. When the dashboard says **Camera ready**, click **Detect once**. The returned image shows the FOMO boxes, confidence scores, and inference time. Test captures appear in their own **Last 24 hours** history.
 
@@ -94,7 +100,10 @@ stateDiagram-v2
     Registering --> Monitoring: Detect exactly one item weighing at least 20 g
     Registering --> Unassigned: Registration fails or reaches the 15 s limit
 
-    Monitoring --> Verifying: First check after restart, weight changes by at least 5 g, or 30 s elapse
+    Monitoring --> Sleep: Assigned row stable and local update saved
+    Sleep --> Monitoring: ULP detects a sustained weight change
+    Sleep --> Unassigned: Press Reset
+    Monitoring --> Verifying: First check after a cold boot or a confirmed weight change of at least 5 g
     Verifying --> Retry: First unclear result
     Retry --> Verifying: Wait at least 1 s and let the weight settle
     Verifying --> Monitoring: Confirm the count or record an alert
@@ -112,4 +121,4 @@ stateDiagram-v2
 3. Upload the sketch and use the real camera and shelf items to exercise the AWS connection.
 4. In the AWS IoT MQTT test client, subscribe to `smartshelf/row-1/#`, substituting your row ID. Press Reset or register a product. The device sends the snapshot on `/events` over MQTT/TLS port `8883`. The backend replies with its revision on `/ack`. Check the dashboard for the resulting state. [AWS MQTT test client guide](https://docs.aws.amazon.com/iot/latest/developerguide/view-mqtt-messages.html)
 
-A build without `secrets.h` runs the local workflow. With AWS enabled, the device saves the latest snapshot and retries it until it receives an acknowledgement.
+A build without `secrets.h` runs the local workflow. With AWS enabled, the device keeps the latest saved snapshot available for the next wake if the current sync attempt times out.

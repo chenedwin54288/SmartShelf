@@ -36,11 +36,11 @@ The script stages the shared row code and the Wokwi-specific vision and offline 
 | Send `vision cake` and press **Register** at **0.2 kg**. | `cake`, count 1. |
 | Send `vision cake\|cake` and set the load to **0.4 kg**. | `cake`, count 2. |
 | Send `vision cake` and set the load to **0.2 kg**. | `cake`, count 1. |
-| Send `vision nakd` and leave the load at **0.2 kg**. | The next 30-second check raises `misplaced`. The confirmed count stays at 1. |
+| Send `vision nakd` and set the load to **0.3 kg**. | The weight change triggers a check and raises `misplaced`. The confirmed count stays at 1. |
 | Send `vision empty` and set the load to **0 kg**. | `cake`, count 0, alert cleared. |
 | Press **Reset**. | Unassigned, count 0. |
 
-Send `vision unavailable` to simulate an unclear camera result. If both attempts at an inventory check fail, the row keeps its last confirmed count and raises `review_required`. [Weight thresholds](../SmartShelfRow/README.md#weight-thresholds)
+Send `vision unavailable` and change the load to simulate an unclear camera result. If both attempts fail, the row keeps its last confirmed count and raises `review_required`. Wokwi runs the stock workflow awake. Verify ULP wake and Wi-Fi on the physical board. [Weight thresholds](../SmartShelfRow/README.md#weight-thresholds)
 
 ## 4. Run the automated scenario
 

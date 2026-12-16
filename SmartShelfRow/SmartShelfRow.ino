@@ -1,5 +1,6 @@
 #include "RowApp.h"
 #include "RowMode.h"
+#include "RowSleep.h"
 #include "RowSync.h"
 #include "RowVision.h"
 
@@ -9,9 +10,9 @@ RowMode mode = RowMode::Running;
 
 void setup() {
   Serial.begin(115200);
-  mode = selectStartupMode();
+  mode = isRowSleepWake() ? RowMode::Running : selectStartupMode();
   if (mode == RowMode::Running) {
-    startRow();
+    startRow("SmartShelf row starting", true);
     return;
   }
   Serial.println("SmartShelf row starting in test-mode");

@@ -20,36 +20,46 @@ void selectsOnlyFinalChecks() {
   const auto review = assigned(2, Alert::ReviewRequired);
 
   assert(selector.select(CaptureOutcome::Registration, {}, low, PhotoError::None, 100) == PhotoLowStock);
-  assert(selector.select(CaptureOutcome::Verification, full, full, PhotoError::None, 200) == PhotoPeriodic);
+  assert(selector.select(CaptureOutcome::Verification, full, full, PhotoError::None, 200) == 0);
   assert(selector.select(CaptureOutcome::Verification, full, full, PhotoError::None, 29000) == 0);
+  assert(selector.select(CaptureOutcome::Verification, low, full, PhotoError::None, 29500) == 0);
   assert(selector.select(CaptureOutcome::Discarded, full, misplaced, PhotoError::Capture, 30000) == 0);
   assert(selector.select(CaptureOutcome::RetryPending, full, review, PhotoError::Capture, 30100) == 0);
   assert(selector.select(CaptureOutcome::Verification, full, review, PhotoError::Capture, 30200) ==
-         (PhotoPeriodic | PhotoReviewRequired | PhotoCameraError));
+         (PhotoReviewRequired | PhotoCameraError));
   assert(selector.select(CaptureOutcome::Verification, review, review, PhotoError::Capture, 30300) == 0);
+  assert(selector.select(CaptureOutcome::Verification, full, full, PhotoError::Memory, 30350) == 0);
   assert(selector.select(CaptureOutcome::Verification, review, misplaced, PhotoError::None, 30400) == PhotoMisplaced);
   assert(selector.select(CaptureOutcome::Verification, misplaced, low, PhotoError::None, 30500) == PhotoLowStock);
+  assert(selector.select(CaptureOutcome::Verification, low, assigned(0), PhotoError::None, 30600) == 0);
 }
 
-void prioritizesFreshAlerts() {
+void retainsAlertsWhileAwaitingClockSync() {
   const uint32_t epoch = 1700000000;
+  const uint32_t now = 10000;
   RowPhoto alert;
-  alert.capturedAt = epoch - 10;
+  alert.capturedAtMs = now - 2000;
   alert.reasons = PhotoReviewRequired;
-  RowPhoto periodic;
-  periodic.capturedAt = epoch;
-  periodic.reasons = PhotoPeriodic;
-  assert(alert.fresh(epoch));
-  assert(alert.supersedes(periodic, epoch));
-  assert(!periodic.supersedes(alert, epoch));
-  assert(!alert.fresh(alert.capturedAt + PHOTO_PENDING_SECONDS));
-  assert(periodic.supersedes(alert, alert.capturedAt + PHOTO_PENDING_SECONDS));
-  assert(!periodic.supersedes(alert, periodic.capturedAt + PHOTO_PENDING_SECONDS));
+  assert(alert.freshSinceCapture(now));
+  assert(alert.supersedes({}, now));
+  assert(!alert.stampForUpload(0, now));
+  assert(alert.capturedAt == 0);
+  assert(alert.stampForUpload(epoch, now));
+  assert(alert.capturedAt == epoch - 2);
+  assert(alert.stampForUpload(epoch + 1, now + 1000));
+  assert(alert.capturedAt == epoch - 2);
+  assert(!alert.freshSinceCapture(alert.capturedAtMs + PHOTO_PENDING_SECONDS * 1000));
 
   RowPhoto newerAlert = alert;
-  newerAlert.capturedAt = epoch;
-  assert(newerAlert.supersedes(alert, epoch));
-  assert(!alert.supersedes(newerAlert, epoch));
+  newerAlert.capturedAtMs = now;
+  assert(newerAlert.supersedes(alert, now));
+  assert(!alert.supersedes(newerAlert, now));
+
+  RowPhoto clockWrapped;
+  clockWrapped.reasons = PhotoLowStock;
+  clockWrapped.capturedAtMs = UINT32_MAX - 1499;
+  assert(clockWrapped.stampForUpload(epoch, 500));
+  assert(clockWrapped.capturedAt == epoch - 2);
 }
 
 void framesWireMetadata() {
@@ -58,12 +68,12 @@ void framesWireMetadata() {
   photo.capturedAt = 1700000000;
   photo.revision = 42;
   photo.alert = Alert::Misplaced;
-  photo.reasons = PhotoPeriodic | PhotoMisplaced;
+  photo.reasons = PhotoMisplaced | PhotoLowStock;
   photo.jpegSize = PHOTO_JPEG_LIMIT;
   char metadata[512];
   size_t length = formatPhotoMetadata(photo, id, metadata, sizeof(metadata));
   assert(length && metadata[length - 1] == '\n');
-  assert(std::strstr(metadata, "\"reasons\":[\"periodic\",\"misplaced\"]"));
+  assert(std::strstr(metadata, "\"reasons\":[\"misplaced\",\"low_stock\"]"));
   assert(std::strstr(metadata, "\"jpeg_bytes\":57344"));
 
   photo.reasons = PhotoCameraError;
@@ -78,6 +88,6 @@ void framesWireMetadata() {
 
 int main() {
   selectsOnlyFinalChecks();
-  prioritizesFreshAlerts();
+  retainsAlertsWhileAwaitingClockSync();
   framesWireMetadata();
 }

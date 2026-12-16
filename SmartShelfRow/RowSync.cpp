@@ -7,6 +7,7 @@
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <atomic>
 #include <cstring>
 #include <time.h>
 #include "esp_random.h"
@@ -14,6 +15,7 @@
 
 namespace {
 constexpr uint32_t RETRY_MS = 5000;
+constexpr uint32_t DRAIN_MS = 6000;
 constexpr uint32_t MODE_REPORT_MS = 30000;
 constexpr time_t EARLIEST_VALID_TIME = 1704067200;
 constexpr bool validRowId(const char (&id)[6]) {
@@ -22,6 +24,16 @@ constexpr bool validRowId(const char (&id)[6]) {
 }
 static_assert(validRowId(ROW_ID), "ROW_ID must be row-1, row-2 or row-3");
 
+// The sketch owns the latest request and sends the entire snapshot with each
+// sleep command, so a sleep command cannot displace an inventory update.
+struct SyncRequest {
+  RowState state;
+  uint32_t sleepId = 0;
+  uint32_t requestedAt = 0;
+};
+SyncRequest latest;
+uint32_t nextSleepId = 0;
+std::atomic<uint32_t> stoppedSleepId{0};
 QueueHandle_t pendingQueue = nullptr;
 QueueHandle_t detectionResults = nullptr;
 WiFiClientSecure tls;
@@ -32,6 +44,7 @@ uint32_t acknowledged = 0;
 uint32_t sentRevision = 0;
 RowMode selectedMode = RowMode::Running;
 bool wifiStarted = false;
+bool syncStarted = false;
 bool testCameraReady = false;
 char bootId[DETECTION_ID_SIZE];
 char modeTopic[40];
@@ -100,14 +113,16 @@ void processDetectionResult(bool connected, uint32_t epoch) {
 void processPendingPhoto(bool connected, uint32_t epoch) {
   RowPhoto photo;
   portENTER_CRITICAL(&photoLock);
-  if (connected || !pendingPhoto.fresh(epoch)) {
+  const uint32_t now = millis();
+  if ((connected && epoch >= EARLIEST_VALID_TIME) || !pendingPhoto.freshSinceCapture(now)) {
     photo = pendingPhoto;
     pendingPhoto = {};
   }
   portEXIT_CRITICAL(&photoLock);
 
   // Close the transport directly if a write leaves an incomplete MQTT packet.
-  if (connected && photo.fresh(epoch) && !publishPhoto(photo)) tls.stop();
+  if (connected && epoch >= EARLIEST_VALID_TIME && photo.stampForUpload(epoch, now) &&
+      !publishPhoto(photo)) tls.stop();
   free(photo.jpeg);
 }
 
@@ -154,22 +169,68 @@ bool publish(const RowState &state) {
          mqtt.publish(eventsTopic, message);
 }
 
+void connectWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+}
+
+bool drainFinished(const SyncRequest &request) {
+  if (!request.sleepId) return false;
+  const uint32_t now = millis();
+  if (now - request.requestedAt >= DRAIN_MS) return true;
+  if (request.state.revision > acknowledged) return false;
+  portENTER_CRITICAL(&photoLock);
+  const bool hasPhoto = pendingPhoto.reasons != 0;
+  portEXIT_CRITICAL(&photoLock);
+  return !hasPhoto;
+}
+
+bool stopNetwork() {
+  if (mqtt.connected()) mqtt.disconnect();
+  tls.stop();
+  WiFi.setAutoReconnect(false);
+  return WiFi.mode(WIFI_OFF);
+}
+
 void syncTask(void *) {
   tls.setCACert(AWS_ROOT_CA);
   tls.setCertificate(AWS_DEVICE_CERT);
   tls.setPrivateKey(AWS_DEVICE_PRIVATE_KEY);
-  tls.setHandshakeTimeout(10);
+  if (selectedMode == RowMode::Running) tls.setConnectionTimeout(3000);
+  tls.setHandshakeTimeout(selectedMode == RowMode::Test ? 10 : 4);
   mqtt.setServer(AWS_IOT_ENDPOINT, 8883);
-  mqtt.setSocketTimeout(5);
+  mqtt.setSocketTimeout(selectedMode == RowMode::Test ? 5 : 2);
   mqtt.setCallback(receiveMessage);
   bool clockStarted = false;
+  bool radioStopped = false;
   uint32_t lastConnect = millis() - RETRY_MS;
   uint32_t lastSend = 0;
   uint32_t lastModeReport = 0;
-  RowState pending;
+  SyncRequest pending;
 
   for (;;) {
     if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
+    if (drainFinished(pending)) {
+      if (!radioStopped && !stopNetwork()) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        continue;
+      }
+      radioStopped = true;
+      if (pending.state.revision > acknowledged) {
+        Serial.println("AWS acknowledgement pending, retrying saved state on next wake");
+      }
+      stoppedSleepId.store(pending.sleepId);
+      xQueueReceive(pendingQueue, &pending, portMAX_DELAY);
+      continue;
+    }
+    if (radioStopped) {
+      connectWiFi();
+      radioStopped = false;
+      clockStarted = false;
+      lastConnect = millis() - RETRY_MS;
+    }
+
     const uint32_t now = millis();
     const time_t epoch = time(nullptr);
     if (WiFi.status() == WL_CONNECTED) {
@@ -187,13 +248,16 @@ void syncTask(void *) {
           lastConnect = millis();
         }
         if (mqtt.connected() && mqtt.loop()) {
+          if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
+          if (drainFinished(pending)) continue;
           if (now - lastModeReport >= MODE_REPORT_MS) {
             reportMode();
             lastModeReport = now;
           }
-          if (pendingQueue && pending.revision > acknowledged &&
-              (pending.revision != sentRevision || now - lastSend >= RETRY_MS) && publish(pending)) {
-            sentRevision = pending.revision;
+          const RowState &state = pending.state;
+          if (pendingQueue && state.revision > acknowledged &&
+              (state.revision != sentRevision || millis() - lastSend >= RETRY_MS) && publish(state)) {
+            sentRevision = state.revision;
             lastSend = millis();
           }
         }
@@ -201,6 +265,8 @@ void syncTask(void *) {
     } else if (mqtt.connected()) {
       tls.stop();
     }
+    if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
+    if (drainFinished(pending)) continue;
     const auto currentEpoch = static_cast<uint32_t>(time(nullptr));
     if (selectedMode == RowMode::Running) processPendingPhoto(mqtt.connected(), currentEpoch);
     else processDetectionResult(mqtt.connected(), currentEpoch);
@@ -211,15 +277,14 @@ void syncTask(void *) {
 
 void startRowNetwork() {
   if (wifiStarted) return;
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  connectWiFi();
   wifiStarted = true;
 }
 
 bool rowWifiConnected() { return WiFi.status() == WL_CONNECTED; }
 
 bool startRowSync(RowMode mode, bool cameraReady) {
+  if (syncStarted) return mode == selectedMode;
   startRowNetwork();
   selectedMode = mode;
   makeId(bootId);
@@ -230,13 +295,16 @@ bool startRowSync(RowMode mode, bool cameraReady) {
   snprintf(detectionRequestTopic, sizeof(detectionRequestTopic), "smartshelf/%s/detect/request", ROW_ID);
   snprintf(detectionResultTopic, sizeof(detectionResultTopic), "smartshelf/%s/detect/result", ROW_ID);
   if (mode == RowMode::Running) {
-    pendingQueue = xQueueCreate(1, sizeof(RowState));
+    pendingQueue = xQueueCreate(1, sizeof(SyncRequest));
     if (!pendingQueue) return false;
   } else if (cameraReady && mqtt.setBufferSize(512)) {
     detectionResults = xQueueCreate(1, sizeof(DetectionResult));
   }
   testCameraReady = mode == RowMode::Test && detectionResults;
-  if (xTaskCreate(syncTask, "shelf-sync", 8192, nullptr, 1, nullptr) == pdPASS) return true;
+  if (xTaskCreate(syncTask, "shelf-sync", 8192, nullptr, 1, nullptr) == pdPASS) {
+    syncStarted = true;
+    return true;
+  }
   if (pendingQueue) vQueueDelete(pendingQueue);
   if (detectionResults) vQueueDelete(detectionResults);
   pendingQueue = nullptr;
@@ -245,7 +313,34 @@ bool startRowSync(RowMode mode, bool cameraReady) {
 }
 
 void offerSnapshot(const RowState &state) {
-  if (pendingQueue) xQueueOverwrite(pendingQueue, &state);
+  if (!pendingQueue || state.revision <= latest.state.revision) return;
+  latest.state = state;
+  latest.sleepId = 0;
+  xQueueOverwrite(pendingQueue, &latest);
+}
+
+bool prepareRowSyncForSleep() {
+  if (selectedMode == RowMode::Test) return false;
+  if (!pendingQueue) {
+    // Wi-Fi can already be running when allocation of the sync worker fails.
+    if (!wifiStarted) return true;
+    if (!stopNetwork()) return false;
+    wifiStarted = false;
+    return true;
+  }
+  if (!latest.sleepId) {
+    if (++nextSleepId == 0) ++nextSleepId;
+    latest.sleepId = nextSleepId;
+    latest.requestedAt = millis();
+    xQueueOverwrite(pendingQueue, &latest);
+  }
+  return stoppedSleepId.load() == latest.sleepId;
+}
+
+void resumeRowSync() {
+  if (!pendingQueue || !latest.sleepId) return;
+  latest.sleepId = 0;
+  xQueueOverwrite(pendingQueue, &latest);
 }
 
 uint32_t rowPhotoTime() {
@@ -255,14 +350,16 @@ uint32_t rowPhotoTime() {
 }
 
 void offerRowPhoto(const RowPhoto &photo) {
-  const auto epoch = rowPhotoTime();
+  const uint32_t now = millis();
   RowPhoto discarded = photo;
   portENTER_CRITICAL(&photoLock);
-  if (photo.supersedes(pendingPhoto, epoch)) {
+  const bool queued = pendingQueue && photo.supersedes(pendingPhoto, now);
+  if (queued) {
     discarded = pendingPhoto;
     pendingPhoto = photo;
   }
   portEXIT_CRITICAL(&photoLock);
+  if (queued) resumeRowSync();
   free(discarded.jpeg);
 }
 
@@ -275,6 +372,8 @@ void startRowNetwork() {}
 bool rowWifiConnected() { return false; }
 bool startRowSync(RowMode, bool) { return false; }
 void offerSnapshot(const RowState &) {}
+bool prepareRowSyncForSleep() { return true; }
+void resumeRowSync() {}
 uint32_t rowPhotoTime() { return 0; }
 void offerRowPhoto(const RowPhoto &photo) { free(photo.jpeg); }
 void offerDetectionResult(const DetectionResult &result) { free(result.photo.jpeg); }

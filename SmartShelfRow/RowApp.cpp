@@ -8,17 +8,13 @@
 #include <cstring>
 
 #include "RowController.h"
+#include "RowSleep.h"
 #include "RowSync.h"
 #include "RowVision.h"
 
 namespace {
 RowController row;
 
-// XIAO ESP32-S3 Sense header pins. These are separate from the camera bus.
-constexpr uint8_t HX711_DATA = 1;    // D0
-constexpr uint8_t HX711_CLOCK = 2;   // D1
-constexpr uint8_t REGISTER_PIN = 4;  // D3
-constexpr uint8_t RESET_PIN = 5;     // D4
 constexpr uint32_t DEBOUNCE_MS = 35;
 constexpr uint8_t CALIBRATION_SAMPLES = 10;
 
@@ -64,6 +60,8 @@ bool inventoryStoreReady = false;
 uint32_t savedRevision = 0;
 uint32_t lastSaveAttempt = 0;
 bool saveFailed = false;
+bool sleepEnabled = false;
+bool registerWakePending = false;
 Button registerButton(REGISTER_PIN);
 Button resetButton(RESET_PIN);
 Calibration calibration;
@@ -170,26 +168,30 @@ void collectCalibrationSample(int32_t raw) {
   Serial.println("Calibration saved. Remove the reference weight.");
 }
 
-void pollScale(uint32_t now) {
+bool pollScale(uint32_t now) {
   if (calibrationStep != CalibrationStep::Idle && now - calibrationStarted >= 5000) {
     calibrationStep = CalibrationStep::Idle;
     Serial.println("Calibration timed out. Check HX711 wiring.");
   }
-  if (!scale.is_ready()) return;
+  if (!scale.is_ready()) return false;
   const int32_t raw = scale.read();
+  // A saturated conversion is invalid for calibration and weight checks.
+  if (raw == -8388608 || raw == 8388607) return false;
   if (calibrationStep != CalibrationStep::Idle) {
     collectCalibrationSample(raw);
-    return;
+    return false;
   }
-  const float grams = calibrated() ? (raw - calibration.offset) / calibration.countsPerGram : 0;
-  if (calibrated()) row.sampleWeight(grams, now);
-  if (now - lastWeightReport < 1000) return;
+  const bool hasCalibration = calibrated();
+  const float grams = hasCalibration ? (raw - calibration.offset) / calibration.countsPerGram : 0;
+  if (hasCalibration) row.sampleWeight(grams, now);
+  if (now - lastWeightReport < 1000) return hasCalibration;
   lastWeightReport = now;
-  if (calibrated()) {
+  if (hasCalibration) {
     Serial.printf("Weight %.2f g\n", grams);
   } else {
     Serial.println("Scale uncalibrated. Enter t with the platform empty.");
   }
+  return hasCalibration;
 }
 
 bool validSavedState(const RowState &state) {
@@ -226,9 +228,45 @@ void printFeedback(Feedback feedback) {
     case Feedback::None: break;
   }
 }
+
+bool parkCamera() {
+  if (standbyRowVision()) return true;
+  sleepEnabled = false;
+  resumeRowSync();
+  Serial.println("Camera standby unavailable. Running awake until reboot.");
+  return false;
+}
+
+void pollCamera(uint32_t now) {
+  pollRowVision(row, now);
+  // Standby happens before the AWS drain, including after a failed registration.
+  if (sleepEnabled && row.idle() && !row.captureDue(now) &&
+      rowVisionActive() && !rowVisionBusy()) parkCamera();
+}
+
+void pollSleep(uint32_t now) {
+  if (!sleepEnabled) return;
+  if (!calibrated() || calibrationStep != CalibrationStep::Idle || registerWakePending ||
+      !row.readyForSleep(now) || rowVisionBusy() || row.state().revision != savedRevision ||
+      digitalRead(REGISTER_PIN) == LOW || digitalRead(RESET_PIN) == LOW) {
+    resumeRowSync();
+    return;
+  }
+  if (!parkCamera() || !prepareRowSyncForSleep()) return;
+
+  Serial.println("Running: entering deep sleep");
+  if (sleepUntilChange(row, calibration.offset, calibration.countsPerGram)) return;
+
+  sleepEnabled = false;
+  scale.begin(HX711_DATA, HX711_CLOCK);
+  registerButton.begin();
+  resetButton.begin();
+  resumeRowSync();
+  Serial.println("ULP setup failed. Running awake until reboot.");
+}
 }  // namespace
 
-void startRow(const char *startupMessage) {
+void startRow(const char *startupMessage, bool lowPower) {
   Serial.println(startupMessage);
   inventoryStoreReady = inventoryStore.begin("shelf-stock");
   if (!inventoryStoreReady) Serial.println("Inventory storage unavailable");
@@ -239,9 +277,14 @@ void startRow(const char *startupMessage) {
     row.restore(stored);
     savedRevision = stored.revision;
   }
-  const bool cameraReady = startRowVision();
-  if (!startRowSync(RowMode::Running, cameraReady)) Serial.println("AWS sync disabled or unavailable");
-  if (savedRevision) offerSnapshot(row.state());
+  const RowWake wake = lowPower ? takeRowWake(row) : RowWake::Cold;
+  sleepEnabled = lowPower && wake != RowWake::SensorFault && wake != RowWake::Unknown;
+  if (wake != RowWake::Cold) resumeRowVisionStandby();
+  if (wake == RowWake::SensorFault || wake == RowWake::Unknown) {
+    Serial.println("ULP wake needs attention. Running awake until reboot.");
+  }
+  if (wake == RowWake::Reset) row.reset();
+  registerWakePending = wake == RowWake::Register;
   scale.begin(HX711_DATA, HX711_CLOCK);
   registerButton.begin();
   resetButton.begin();
@@ -249,6 +292,9 @@ void startRow(const char *startupMessage) {
   if (calibrationStoreReady && calibrationStore.getBytesLength("calibration") == sizeof(calibration)) {
     calibrationStore.getBytes("calibration", &calibration, sizeof(calibration));
   }
+  if (!lowPower) startRowVision();
+  if (!startRowSync(RowMode::Running, false)) Serial.println("AWS sync disabled or unavailable");
+  if (savedRevision && savedRevision == row.state().revision) offerSnapshot(row.state());
 }
 
 void pollRow(RowCommandHandler handleExtraCommand) {
@@ -256,12 +302,20 @@ void pollRow(RowCommandHandler handleExtraCommand) {
   const bool reset = resetButton.pressed(now);
   const bool registerItem = registerButton.pressed(now);
   const uint32_t previousRevision = row.state().revision;
-  if (reset) row.reset();
-  else if (registerItem && calibrationStep == CalibrationStep::Idle) row.registerItem(now);
-  pollScale(now);
+  if (reset) {
+    row.reset();
+    registerWakePending = false;
+  } else if (registerItem && calibrationStep == CalibrationStep::Idle) {
+    registerWakePending = false;
+    row.registerItem(now);
+  }
+  if (pollScale(now) && registerWakePending) {
+    registerWakePending = false;
+    row.registerItem(now);
+  }
   pollSerial(handleExtraCommand);
   if (calibrationStep == CalibrationStep::Idle) {
-    pollRowVision(row, millis());
+    pollCamera(millis());
   }
   printFeedback(row.takeFeedback());
   const RowState &state = row.state();
@@ -271,5 +325,6 @@ void pollRow(RowCommandHandler handleExtraCommand) {
                   static_cast<unsigned>(state.count), alertName(state.alert));
   }
   persistInventory(now);
+  pollSleep(millis());
   delay(1);
 }
