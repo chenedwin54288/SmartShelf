@@ -61,7 +61,7 @@ inline void poll() {
         break;
       case Kind::Ip:
         link.gotIp(e.at);
-        Serial.printf("TIMING t=%lu ms IP ready | DHCP=%ld ms\n", (unsigned long)e.at,
+        Serial.printf("TIMING t=%lu ms IP ready | ip_wait=%ld ms\n", (unsigned long)e.at,
                       link.hasLink ? long(link.addressMs()) : -1L);
         break;
       case Kind::LostIp:
@@ -123,7 +123,7 @@ class TimedClient final : public WiFiClientSecure {
 
   void report(uint32_t now, uint32_t attempt, bool success) const {
     // Repeat early stages here because USB can attach after Wi-Fi is ready.
-    Serial.printf("TIMING t=%lu ms connect #%lu | Wi-Fi=%ld DHCP=%ld clock_wait=%lu "
+    Serial.printf("TIMING t=%lu ms connect #%lu | Wi-Fi=%ld ip_wait=%ld clock_wait=%lu "
                   "DNS=%ld TCP_setup=%ld TLS=%ld MQTT=%ld ms | %s\n",
                   (unsigned long)now, (unsigned long)attempt,
                   link.hasLink ? long(link.associationMs()) : -1L,

@@ -4,7 +4,7 @@
 #include "RowMode.h"
 
 void startRowNetwork();
-bool rowWifiConnected();
+bool pollStartupWiFi();
 bool startRowSync(RowMode mode, bool cameraReady);
 void offerSnapshot(const RowState &state);
 // Repeated calls poll completion of the same drain request.

@@ -2,6 +2,7 @@
 #include <cstdlib>
 
 #if __has_include("secrets.h")
+#include "RowNetworkConfig.h"
 #include "RowNetworkTiming.h"
 #include "RowPhotoDelivery.h"
 #include "RowVision.h"
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <cstring>
 #include <time.h>
+#include "esp_netif.h"
 #include "esp_random.h"
 #include "secrets.h"
 
@@ -19,11 +21,14 @@
 #ifndef SMARTSHELF_SHARED_PHOTO_ACK
 #define SMARTSHELF_SHARED_PHOTO_ACK 0
 #endif
+#ifndef SMARTSHELF_IPHONE_STATIC
+#define SMARTSHELF_IPHONE_STATIC 0
+#endif
 
 namespace {
 namespace timing = RowNetworkTiming;
 constexpr uint32_t RETRY_MS = 5000;
-constexpr uint32_t WIFI_RETRY_MS = 15000;
+constexpr bool STATIC_IP = SMARTSHELF_IPHONE_STATIC != 0;
 constexpr uint32_t CLOCK_RETRY_MS = 30000;
 constexpr bool SHARED_PHOTO_ACK = SMARTSHELF_SHARED_PHOTO_ACK != 0;
 constexpr uint32_t MODE_REPORT_MS = 30000;
@@ -33,6 +38,8 @@ constexpr bool validRowId(const char (&id)[6]) {
          id[4] >= '1' && id[4] <= '3' && id[5] == '\0';
 }
 static_assert(validRowId(ROW_ID), "ROW_ID must be row-1, row-2 or row-3");
+constexpr uint8_t HOTSPOT_HOST = RowNetwork::hotspotHost(ROW_ID);
+static_assert(!STATIC_IP || HOTSPOT_HOST, "Only row-1 and row-2 have fixed hotspot addresses");
 
 // The sketch owns the latest request and sends the entire snapshot with each
 // sleep command, so a sleep command cannot displace an inventory update.
@@ -55,6 +62,8 @@ uint32_t sentRevision = 0;
 RowAckTiming inventoryTiming;
 RowMode selectedMode = RowMode::Running;
 bool wifiStarted = false;
+bool wifiConfigured = false;
+uint32_t lastWifiRetry = 0;
 bool syncStarted = false;
 bool testCameraReady = false;
 char bootId[DETECTION_ID_SIZE];
@@ -238,9 +247,57 @@ bool publish(const RowState &state) {
 
 void connectWiFi() {
   timing::post(timing::Kind::Begin);
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
+  lastWifiRetry = millis();
+  wifiConfigured = false;
+  if (!WiFi.mode(WIFI_STA)) return;
+  WiFi.setAutoReconnect(!STATIC_IP);
+  if (STATIC_IP) {
+    const IPAddress address(172, 20, 10, HOTSPOT_HOST);
+    const IPAddress gateway(172, 20, 10, 1);
+    const IPAddress mask(255, 255, 255, 240);
+    // The iPhone provides DNS. Reapply after every radio restart and deep sleep.
+    if (!WiFi.config(address, gateway, mask, gateway)) {
+      Serial.println("AWS static IP setup failed, retrying without DHCP");
+      WiFi.mode(WIFI_OFF);
+      return;
+    }
+  }
+  wifiConfigured = true;
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+}
+
+// Called by the boot menu until it hands the radio to the sync worker.
+bool serviceWiFi(bool allowRetry) {
+  const uint32_t now = millis();
+  const auto status = WiFi.status();
+  if (wifiConfigured && status == WL_CONNECTED && WiFi.STA.connected()) {
+    lastWifiRetry = now;
+    return true;
+  }
+  const bool waitingForIp = status == WL_IDLE_STATUS;
+  if (!allowRetry || !RowNetwork::retryDue(now, lastWifiRetry, STATIC_IP,
+                                           waitingForIp, timing::link.associated)) return false;
+  Serial.printf("TIMING t=%lu ms %s Wi-Fi retry | status=%d interval=%lu ms\n",
+                (unsigned long)now, ROW_ID, int(status),
+                (unsigned long)RowNetwork::retryMs(STATIC_IP, waitingForIp));
+  lastWifiRetry = now;
+  if (!wifiConfigured || status == WL_STOPPED) {
+    connectWiFi();
+  } else {
+    if (waitingForIp) WiFi.disconnect();
+    WiFi.reconnect();
+  }
+  return false;
+}
+
+void reportNetwork() {
+  esp_netif_dhcp_status_t dhcp{};
+  auto *netif = WiFi.STA.netif();
+  const bool known = netif && esp_netif_dhcpc_get_status(netif, &dhcp) == ESP_OK;
+  Serial.printf("TIMING t=%lu ms %s IP=%s DHCP=%s Wi-Fi_retry=%lu ms\n",
+                (unsigned long)millis(), ROW_ID, WiFi.localIP().toString().c_str(),
+                !known ? "unknown" : dhcp == ESP_NETIF_DHCP_STOPPED ? "off" : "on",
+                (unsigned long)RowNetwork::retryMs(STATIC_IP, false));
 }
 
 bool drainFinished(const SyncRequest &request) {
@@ -268,7 +325,6 @@ void syncTask(void *) {
   bool clockReady = false;
   bool reusedClock = false;
   bool radioStopped = false;
-  uint32_t lastWifiRetry = millis();
   uint32_t lastWaitLog = millis();
   uint32_t lastClockStart = 0;
   uint32_t lastConnect = millis() - RETRY_MS;
@@ -297,18 +353,16 @@ void syncTask(void *) {
       radioStopped = false;
       clockStarted = false;
       connectAttempts = 0;
-      lastWifiRetry = millis();
       lastConnect = millis() - RETRY_MS;
     }
 
     const uint32_t now = millis();
     const time_t epoch = time(nullptr);
-    const auto wifiStatus = WiFi.status();
-    if (wifiStatus == WL_CONNECTED) {
-      lastWifiRetry = now;
+    if (serviceWiFi(STATIC_IP || selectedMode == RowMode::Running)) {
       if (!clockStarted || (selectedMode == RowMode::Running && epoch < EARLIEST_VALID_TIME &&
                             now - lastClockStart >= CLOCK_RETRY_MS)) {
         if (!clockStarted) {
+          reportNetwork();
           timing::clockStart = now;
           clockReady = false;
           reusedClock = epoch >= EARLIEST_VALID_TIME;
@@ -337,6 +391,7 @@ void syncTask(void *) {
           lastConnectEnd = millis();
           timing::poll();
           tls.report(lastConnectEnd, ++connectAttempts, connected);
+          reportNetwork();
           if (connected) {
             const char *topic = selectedMode == RowMode::Running ? ackTopic : detectionRequestTopic;
             const uint32_t subscribing = millis();
@@ -396,21 +451,8 @@ void syncTask(void *) {
       clockStarted = false;
       if (now - lastWaitLog >= 5000) {
         Serial.printf("TIMING t=%lu ms waiting for %s | Wi-Fi status=%d\n",
-                      (unsigned long)now, timing::link.hasLink ? "IP" : "Wi-Fi", int(wifiStatus));
+                      (unsigned long)now, timing::link.hasLink ? "IP" : "Wi-Fi", int(WiFi.status()));
         lastWaitLog = now;
-      }
-      // Some station failures do not trigger the Arduino auto-reconnect path.
-      // Give DHCP extra time after association. Recover if no address arrives.
-      const uint32_t wait = wifiStatus == WL_IDLE_STATUS ? 2 * WIFI_RETRY_MS : WIFI_RETRY_MS;
-      if (selectedMode == RowMode::Running && now - lastWifiRetry >= wait) {
-        Serial.printf("AWS waiting for Wi-Fi (status %d), retrying\n", int(wifiStatus));
-        if (wifiStatus == WL_STOPPED) {
-          connectWiFi();
-        } else {
-          if (wifiStatus == WL_IDLE_STATUS) WiFi.disconnect();
-          WiFi.reconnect();
-        }
-        lastWifiRetry = now;
       }
     }
     if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
@@ -430,7 +472,11 @@ void startRowNetwork() {
   wifiStarted = true;
 }
 
-bool rowWifiConnected() { return WiFi.status() == WL_CONNECTED; }
+bool pollStartupWiFi() {
+  if (!STATIC_IP) return WiFi.status() == WL_CONNECTED;
+  timing::poll();
+  return serviceWiFi(true);
+}
 
 bool startRowSync(RowMode mode, bool cameraReady) {
   if (syncStarted) return mode == selectedMode;
@@ -518,7 +564,7 @@ void offerDetectionResult(const DetectionResult &result) {
 }
 #else
 void startRowNetwork() {}
-bool rowWifiConnected() { return false; }
+bool pollStartupWiFi() { return false; }
 bool startRowSync(RowMode, bool) { return false; }
 void offerSnapshot(const RowState &) {}
 bool prepareRowSyncForSleep() { return true; }

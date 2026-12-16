@@ -51,6 +51,19 @@ The board stays awake during calibration and registration. Once an assigned row 
 
 On wake, the main CPU confirms the weight change before starting the camera. Wi-Fi reconnects while the row works locally. The camera returns to standby after inference. In an AWS-enabled build, a stable, saved row enters deep sleep only after AWS acknowledges the latest inventory revision and every queued Running photo. The scale can still detect a new event while the network task retries. A newer inventory snapshot supersedes the previous one. Each queued photo keeps its own acknowledgement.
 
+### Optional static IPv4 for the two iPhone hotspot rows
+
+Enable this profile only on the configured `172.20.10.0/28` hotspot. Add `#define SMARTSHELF_IPHONE_STATIC 1` to the local `secrets.h` or add `-DSMARTSHELF_IPHONE_STATIC=1` to a local `build_opt.h` before compiling. Each board still needs its own `ROW_ID` and AWS credentials. Builds without this option keep DHCP. Row 3 has no static address and rejects this profile at compile time.
+
+| ROW_ID | Address | Mask | Gateway and DNS |
+|---|---|---|---|
+| `row-1` | `172.20.10.11` | `255.255.255.240` | `172.20.10.1` |
+| `row-2` | `172.20.10.12` | `255.255.255.240` | `172.20.10.1` |
+
+The firmware applies the address before joining Wi-Fi on every boot and wake. The static profile retries a stalled Wi-Fi connection or IP setup after 2 seconds, including during startup mode selection. It keeps DHCP off on failure. This interval does not cap the time to connect, synchronize the clock, or receive AWS acknowledgements. Deep sleep and ULP monitoring are unchanged.
+
+Check for the row ID, the expected IP, `DHCP=off`, `Wi-Fi_retry=2000 ms` and an inventory ACK. The phone can still lease either address to another client. If addresses conflict or the hotspot changes subnet, disable the profile and rebuild or use a network with a managed DHCP pool.
+
 ### Photo delivery in Running mode
 
 Deploy the [photo handler and permissions](../cloud/README.md#update-an-existing-stack-for-photo-acknowledgements) before running this firmware. To use a device policy that permits only the inventory ACK topic, put `#define SMARTSHELF_SHARED_PHOTO_ACK 1` in your local `secrets.h` and rebuild. The updated handler reads the requested channel from each capture. **An older handler can store the photo without returning a photo ACK, which keeps the board awake.**
@@ -70,7 +83,7 @@ The network task retries the latest inventory every five seconds and pending pho
 Open Serial Monitor at **115200 baud** and look for `TIMING`. Each `t` is milliseconds since this boot. It restarts after a deep-sleep wake. Cold boot includes Wi-Fi startup and a mode prompt. On a shelf wake the prompt is skipped. Network setup and product detection run concurrently, so their durations can overlap.
 
 1. Match the revision in `inventory changed`, `inventory send` and `inventory ACK`. `queue_to_send` measures the wait after the snapshot was queued. `write` measures the local publish call.
-2. Find the preceding `connect #` line. `Wi-Fi` includes association retries. `DHCP` runs from association to IP readiness. `clock_wait` is the time blocked waiting for a usable clock. A retained clock may allow TLS before a new NTP reply.
+2. Find the preceding `connect #` line. `Wi-Fi` includes association retries. `ip_wait` runs from association to IP readiness for either addressing method. `clock_wait` is the time blocked waiting for a usable clock. A retained clock may allow TLS before a new NTP reply.
 3. `DNS` measures the AWS hostname lookup. `TCP_setup` includes TCP and TLS context setup, `TLS` measures the handshake and `MQTT` measures the broker connection including CONNACK. A value of `-1` means the stage was skipped or unavailable. A failed attempt and the following retry delay are logged separately.
 4. `first_send_to_ack` includes retries. `latest_send_to_ack` is measured from the most recent attempt. The receipt identifies the revision or capture, so it cannot tell which retransmission arrived. A photo has its own ACK and `capture_to_ack`. After both queues drain, look for `Running: entering deep sleep`.
 

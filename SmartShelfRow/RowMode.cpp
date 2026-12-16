@@ -9,7 +9,7 @@ RowMode selectStartupMode() {
   constexpr uint32_t MODE_WAIT_MS = 30000;
   startRowNetwork();
   const uint32_t startedAt = millis();
-  while (!rowWifiConnected() && millis() - startedAt < WIFI_WAIT_MS) delay(25);
+  while (!pollStartupWiFi() && millis() - startedAt < WIFI_WAIT_MS) delay(25);
 
   Serial.println("Enter test-mode or run-mode within 30 seconds. Default: run-mode.");
   const uint32_t promptedAt = millis();
@@ -17,6 +17,7 @@ RowMode selectStartupMode() {
   size_t length = 0;
   bool overflow = false;
   while (millis() - promptedAt < MODE_WAIT_MS) {
+    pollStartupWiFi();
     if (!Serial.available()) {
       delay(10);
       continue;
