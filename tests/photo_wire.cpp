@@ -1,11 +1,12 @@
-// Emit two attempts from the same capture, then check the Lambda reply on stdin.
+// Simulate repeated missed receipts, then check the Lambda reply on stdin.
 #include "../SmartShelfRow/RowPhotoDelivery.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 int main(int argc, char **argv) {
-  const bool shared = argc == 2 && !std::strcmp(argv[1], "shared");
+  if (argc < 3) return 1;
+  const bool shared = !std::strcmp(argv[1], "shared");
   RowController row;
   row.restore({"fisherman", 25.0f, 0, Alert::None, 41});
   row.resumeFromSleep(0);
@@ -28,9 +29,11 @@ int main(int argc, char **argv) {
   // Clock sync arrives after capture. A later NTP correction must not change the key.
   RowPhotoDelivery delivery;
   delivery.begin(photo, "0123456789abcdef0123456789abcdef");
-  for (uint32_t attempt = 0; attempt < 2; ++attempt) {
-    const uint32_t now = ROW_SETTLE_MS + 2000 + 3500 * attempt;
-    if (!delivery.due(now) || !delivery.photo.stampForUpload(1765500002 + 5 * attempt, now)) return 2;
+  for (int i = 2; i < argc; ++i) {
+    const uint32_t seconds = std::strtoul(argv[i], nullptr, 10);
+    const uint32_t now = ROW_SETTLE_MS + seconds * 1000;
+    const uint32_t epoch = 1765500000 + seconds + (i > 2 ? 1 : 0);
+    if (!delivery.due(now) || !delivery.photo.stampForUpload(epoch, now)) return 2;
     delivery.recordAttempt(now);
     char header[512];
     const auto len = formatPhotoMetadata(delivery.photo, delivery.id, header, sizeof(header), shared);

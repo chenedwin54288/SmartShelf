@@ -21,6 +21,8 @@
 
 namespace {
 constexpr uint32_t RETRY_MS = 5000;
+constexpr uint32_t WIFI_RETRY_MS = 15000;
+constexpr uint32_t CLOCK_RETRY_MS = 30000;
 constexpr bool SHARED_PHOTO_ACK = SMARTSHELF_SHARED_PHOTO_ACK != 0;
 constexpr uint32_t MODE_REPORT_MS = 30000;
 constexpr time_t EARLIEST_VALID_TIME = 1704067200;
@@ -35,7 +37,6 @@ static_assert(validRowId(ROW_ID), "ROW_ID must be row-1, row-2 or row-3");
 struct SyncRequest {
   RowState state;
   uint32_t sleepId = 0;
-  uint32_t requestedAt = 0;
 };
 SyncRequest latest;
 uint32_t nextSleepId = 0;
@@ -87,9 +88,11 @@ bool publishJpeg(const char *topic, const char *metadata, size_t length, const R
   for (size_t offset = 0; offset < photo.jpegSize;) {
     const size_t remaining = photo.jpegSize - offset;
     const size_t count = remaining < PHOTO_CHUNK_BYTES ? remaining : PHOTO_CHUNK_BYTES;
-    const uint32_t epoch = time(nullptr);
-    if (epoch >= deadline || !photo.fresh(epoch) ||
-        mqtt.write(photo.jpeg + offset, count) != count) return false;
+    if (deadline != UINT32_MAX) {
+      const uint32_t epoch = time(nullptr);
+      if (epoch >= deadline || !photo.freshForTest(epoch)) return false;
+    }
+    if (mqtt.write(photo.jpeg + offset, count) != count) return false;
     offset += count;
   }
   return mqtt.endPublish() != 0;
@@ -118,12 +121,14 @@ bool photosPending() {
 }
 
 void processPendingPhotos(bool connected, uint32_t epoch) {
-  for (auto &delivery : deliveries) {
+  // Rotate after each write, including a failed write or a slow reconnect.
+  // Otherwise a single unacknowledged image could starve the other slots.
+  constexpr size_t slots = sizeof(deliveries) / sizeof(deliveries[0]);
+  static size_t nextSlot = 0;
+  for (size_t i = 0; i < slots; ++i) {
+    const size_t index = (nextSlot + i) % slots;
+    auto &delivery = deliveries[index];
     const uint32_t now = millis();
-    if (delivery.expired(now)) {
-      Serial.printf("Photo ACK timeout %s | delivery unconfirmed\n", delivery.id);
-      delivery.clear();
-    }
     if (!delivery.active()) {
       RowPhoto next;
       if (xQueueReceive(photosWaiting, &next, 0) != pdTRUE) continue;
@@ -140,8 +145,9 @@ void processPendingPhotos(bool connected, uint32_t epoch) {
     const size_t length = formatPhotoMetadata(delivery.photo, delivery.id, metadata,
                                               sizeof(metadata), SHARED_PHOTO_ACK);
     delivery.recordAttempt(now);
-    Serial.printf("Photo attempt %u/%u | %s\n", unsigned(delivery.attempts()),
-                  unsigned(PHOTO_MAX_ATTEMPTS), delivery.id);
+    nextSlot = (index + 1) % slots;
+    Serial.printf("Photo attempt %lu | %s\n",
+                  static_cast<unsigned long>(delivery.attempts()), delivery.id);
     if (!length || !publishJpeg(photosTopic, metadata, length, delivery.photo)) {
       // A partial MQTT packet cannot be resumed. Keep the JPEG for reconnect.
       Serial.printf("Photo write failed %s\n", delivery.id);
@@ -221,8 +227,7 @@ void connectWiFi() {
 
 bool drainFinished(const SyncRequest &request) {
   if (!request.sleepId) return false;
-  return rowDrainFinished(millis() - request.requestedAt, request.state.revision,
-                          acknowledged, photosPending());
+  return rowDrainFinished(request.state.revision, acknowledged, photosPending());
 }
 
 bool stopNetwork() {
@@ -243,8 +248,11 @@ void syncTask(void *) {
   mqtt.setCallback(receiveMessage);
   bool clockStarted = false;
   bool radioStopped = false;
+  uint32_t lastWifiRetry = millis();
+  uint32_t lastClockStart = 0;
   uint32_t lastConnect = millis() - RETRY_MS;
   uint32_t lastSend = 0;
+  uint32_t attemptedRevision = 0;
   uint32_t lastModeReport = 0;
   SyncRequest pending;
 
@@ -256,12 +264,6 @@ void syncTask(void *) {
         continue;
       }
       radioStopped = true;
-      if (pending.state.revision > acknowledged) {
-        Serial.println("AWS acknowledgement pending, retrying saved state on next wake");
-      }
-      if (photosPending()) {
-        Serial.println("Photo ACK timeout. Delivery unconfirmed. Unsaved JPEGs will be lost on sleep.");
-      }
       stoppedSleepId.store(pending.sleepId);
       xQueueReceive(pendingQueue, &pending, portMAX_DELAY);
       continue;
@@ -270,15 +272,21 @@ void syncTask(void *) {
       connectWiFi();
       radioStopped = false;
       clockStarted = false;
+      lastWifiRetry = millis();
       lastConnect = millis() - RETRY_MS;
     }
 
     const uint32_t now = millis();
     const time_t epoch = time(nullptr);
-    if (WiFi.status() == WL_CONNECTED) {
-      if (!clockStarted) {
+    const auto wifiStatus = WiFi.status();
+    if (wifiStatus == WL_CONNECTED) {
+      lastWifiRetry = now;
+      if (!clockStarted || (selectedMode == RowMode::Running && epoch < EARLIEST_VALID_TIME &&
+                            now - lastClockStart >= CLOCK_RETRY_MS)) {
+        if (clockStarted) Serial.println("AWS waiting for clock sync, retrying NTP");
         configTime(0, 0, "pool.ntp.org", "time.nist.gov");
         clockStarted = true;
+        lastClockStart = now;
       }
       if (epoch >= EARLIEST_VALID_TIME) {
         if (!mqtt.connected() && now - lastConnect >= RETRY_MS) {
@@ -286,8 +294,13 @@ void syncTask(void *) {
             const char *topic = selectedMode == RowMode::Running ? ackTopic : detectionRequestTopic;
             if (!mqtt.subscribe(topic, 1) ||
                 (selectedMode == RowMode::Running && !SHARED_PHOTO_ACK &&
-                 !mqtt.subscribe(photoAckTopic, 1))) mqtt.disconnect();
+                 !mqtt.subscribe(photoAckTopic, 1))) {
+              Serial.println("AWS MQTT subscription failed, reconnecting");
+              mqtt.disconnect();
+            }
             lastModeReport = now - MODE_REPORT_MS;
+          } else if (selectedMode == RowMode::Running) {
+            Serial.printf("AWS MQTT connect failed (%d), retrying\n", mqtt.state());
           }
           lastConnect = millis();
         }
@@ -300,14 +313,35 @@ void syncTask(void *) {
           }
           const RowState &state = pending.state;
           if (pendingQueue && state.revision > acknowledged &&
-              (state.revision != sentRevision || millis() - lastSend >= RETRY_MS) && publish(state)) {
-            sentRevision = state.revision;
+              (state.revision != attemptedRevision || millis() - lastSend >= RETRY_MS)) {
+            attemptedRevision = state.revision;
+            Serial.printf("Inventory attempt | revision %lu\n", static_cast<unsigned long>(state.revision));
+            if (publish(state)) {
+              sentRevision = state.revision;
+            } else {
+              Serial.println("Inventory write failed, reconnecting");
+              tls.stop();
+            }
             lastSend = millis();
           }
         }
       }
-    } else if (mqtt.connected()) {
-      tls.stop();
+    } else {
+      if (mqtt.connected()) tls.stop();
+      clockStarted = false;
+      // Some station failures do not trigger the Arduino auto-reconnect path.
+      // Give DHCP extra time after association. Recover if no address arrives.
+      const uint32_t wait = wifiStatus == WL_IDLE_STATUS ? 2 * WIFI_RETRY_MS : WIFI_RETRY_MS;
+      if (selectedMode == RowMode::Running && now - lastWifiRetry >= wait) {
+        Serial.printf("AWS waiting for Wi-Fi (status %d), retrying\n", int(wifiStatus));
+        if (wifiStatus == WL_STOPPED) {
+          connectWiFi();
+        } else {
+          if (wifiStatus == WL_IDLE_STATUS) WiFi.disconnect();
+          WiFi.reconnect();
+        }
+        lastWifiRetry = now;
+      }
     }
     if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
     if (drainFinished(pending)) continue;
@@ -374,18 +408,11 @@ void offerSnapshot(const RowState &state) {
 }
 
 bool prepareRowSyncForSleep() {
-  if (selectedMode == RowMode::Test) return false;
-  if (!pendingQueue) {
-    // Wi-Fi can already be running when allocation of the sync worker fails.
-    if (!wifiStarted) return true;
-    if (!stopNetwork()) return false;
-    wifiStarted = false;
-    return true;
-  }
+  // A failed sync worker cannot confirm delivery in an AWS-enabled build.
+  if (selectedMode == RowMode::Test || !pendingQueue) return false;
   if (!latest.sleepId) {
     if (++nextSleepId == 0) ++nextSleepId;
     latest.sleepId = nextSleepId;
-    latest.requestedAt = millis();
     xQueueOverwrite(pendingQueue, &latest);
   }
   return stoppedSleepId.load() == latest.sleepId;
@@ -404,12 +431,12 @@ uint32_t rowPhotoTime() {
 }
 
 void offerRowPhoto(const RowPhoto &photo) {
-  if (photosWaiting && photo.freshSinceCapture(millis()) &&
+  if (photosWaiting && photo.reasons &&
       xQueueSend(photosWaiting, &photo, 0) == pdTRUE) {
     resumeRowSync();
     return;
   }
-  Serial.println("Photo dropped. Queue full, unavailable or capture expired.");
+  Serial.println("Photo dropped. Queue full or unavailable.");
   free(photo.jpeg);
 }
 

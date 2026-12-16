@@ -37,24 +37,22 @@ void selectsOnlyFinalChecks() {
 
 void retainsAlertsWhileAwaitingClockSync() {
   const uint32_t epoch = 1700000000;
-  const uint32_t now = 10000;
+  const uint32_t now = 180000;
   RowPhoto alert;
-  alert.capturedAtMs = now - 2000;
+  alert.capturedAtMs = 0;
   alert.reasons = PhotoReviewRequired;
-  assert(alert.freshSinceCapture(now));
-  assert(alert.supersedes({}, now));
+  // The clock may take longer than the former two-minute photo limit to sync.
+  assert(!alert.stampForUpload(0, 1000));
   assert(!alert.stampForUpload(0, now));
   assert(alert.capturedAt == 0);
   assert(alert.stampForUpload(epoch, now));
-  assert(alert.capturedAt == epoch - 2);
-  assert(alert.stampForUpload(epoch + 1, now + 1000));
-  assert(alert.capturedAt == epoch - 2);
-  assert(!alert.freshSinceCapture(alert.capturedAtMs + PHOTO_PENDING_SECONDS * 1000));
-
-  RowPhoto newerAlert = alert;
-  newerAlert.capturedAtMs = now;
-  assert(newerAlert.supersedes(alert, now));
-  assert(!alert.supersedes(newerAlert, now));
+  assert(alert.capturedAt == epoch - 180);
+  // Test requests still expire even though Running mode holds the same JPEG.
+  assert(alert.freshForTest(alert.capturedAt + 119));
+  assert(!alert.freshForTest(alert.capturedAt + 120));
+  assert(!alert.stampForUpload(0, now + 1000));
+  assert(alert.stampForUpload(epoch + 3600, now + 3600000));
+  assert(alert.capturedAt == epoch - 180);
 
   RowPhoto clockWrapped;
   clockWrapped.reasons = PhotoLowStock;
@@ -93,27 +91,40 @@ void confirmsOnlyTheMatchingCapture() {
   assert(!matches(id, false));
 }
 
-void boundsRetriesAndSleepWait() {
+void retriesUntilMatchingAckAcrossTimerWrap() {
+  const char id[] = "0123456789abcdef0123456789abcdef";
   RowPhotoDelivery delivery;
   RowPhoto image;
   image.reasons = PhotoMisplaced;
   const uint32_t start = UINT32_MAX - 500;
   image.capturedAtMs = start;
-  delivery.begin(image, "0123456789abcdef0123456789abcdef");
-  for (uint32_t i = 0; i < PHOTO_MAX_ATTEMPTS; ++i) {
-    const uint32_t now = start + i * PHOTO_RETRY_MS;
+  delivery.begin(image, id);
+  // Repeated failures cross the old attempt limit, age limit and 8-bit counter.
+  for (uint32_t i = 0; i < 300; ++i) {
+    const uint32_t elapsed = i * PHOTO_RETRY_MS;
+    const uint32_t now = start + elapsed;
     assert(delivery.due(now));
+    assert(delivery.photo.stampForUpload(1765500000 + elapsed / 1000, now));
+    assert(delivery.photo.capturedAt == 1765500000);
     delivery.recordAttempt(now);
+    assert(delivery.attempts() == i + 1);
+    assert(!delivery.due(now));
     assert(!delivery.due(now + PHOTO_RETRY_MS - 1));
+    assert(!rowDrainFinished(8, 8, delivery.active()));
   }
-  assert(!delivery.due(start + 4 * PHOTO_RETRY_MS));
-  assert(!delivery.expired(start + 14999));
-  assert(delivery.expired(start + 15000));
-  // Either missing receipt keeps a stable shelf awake until the deadline.
-  assert(!rowDrainFinished(14999, 8, 7, false));
-  assert(!rowDrainFinished(14999, 8, 8, true));
-  assert(rowDrainFinished(0, 8, 8, false));
-  assert(rowDrainFinished(15000, 8, 7, true));
+  assert(delivery.matchesAck(reinterpret_cast<const uint8_t *>(id), strlen(id), false));
+  delivery.clear();
+  assert(!delivery.due(start + 300 * PHOTO_RETRY_MS));
+  assert(rowDrainFinished(8, 8, delivery.active()));
+}
+
+void sleepRequiresBothReceipts() {
+  assert(!rowDrainFinished(8, 7, true));
+  assert(!rowDrainFinished(8, 7, false));
+  assert(!rowDrainFinished(8, 9, false));
+  assert(!rowDrainFinished(8, 8, true));
+  assert(rowDrainFinished(8, 8, false));
+  assert(!rowDrainFinished(9, 8, false));
 }
 
 void framesWireMetadata() {
@@ -142,7 +153,8 @@ void framesWireMetadata() {
 
 int main() {
   confirmsOnlyTheMatchingCapture();
-  boundsRetriesAndSleepWait();
+  retriesUntilMatchingAckAcrossTimerWrap();
+  sleepRequiresBothReceipts();
   selectsOnlyFinalChecks();
   retainsAlertsWhileAwaitingClockSync();
   framesWireMetadata();

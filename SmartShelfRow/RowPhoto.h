@@ -5,7 +5,6 @@
 
 constexpr size_t PHOTO_JPEG_LIMIT = 56 * 1024;
 constexpr size_t PHOTO_METADATA_LIMIT = 4 * 1024;
-constexpr uint32_t PHOTO_PENDING_SECONDS = 120;
 
 enum PhotoReason : uint8_t {
   PhotoMisplaced = 1 << 0, PhotoReviewRequired = 1 << 1,
@@ -24,9 +23,7 @@ struct RowPhoto {
   uint8_t *jpeg = nullptr;
   size_t jpegSize = 0;
 
-  bool fresh(uint32_t epoch) const;
-  bool freshSinceCapture(uint32_t now) const;
-  bool supersedes(const RowPhoto &pending, uint32_t now) const;
+  bool freshForTest(uint32_t epoch) const;
   bool stampForUpload(uint32_t epoch, uint32_t now);
 };
 

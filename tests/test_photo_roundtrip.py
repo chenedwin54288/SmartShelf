@@ -27,6 +27,8 @@ class Duplicate(Exception):
 
 def read_event(stream):
     header = stream.readline()
+    if not header:
+        raise AssertionError("C++ sender stopped retrying before receiving a matching ACK")
     jpeg = stream.read(json.loads(header)["jpeg_bytes"])
     return {"source_row": "row-2", "payload": base64.b64encode(header + jpeg).decode()}
 
@@ -51,18 +53,26 @@ class PhotoRoundtripTests(unittest.TestCase):
         db, broker = Mock(), Mock()
         db.exceptions = SimpleNamespace(ConditionalCheckFailedException=Duplicate)
         clients = {"dynamodb": db, "iot-data": broker}
-        broker.publish.side_effect = [TimeoutError("lost ACK"), {}]
+        # Clock sync at two seconds, five lost ACKs, then a long disconnection.
+        attempts = (2, 5, 8, 11, 14, 182)
+        broker.publish.side_effect = [TimeoutError("lost ACK") for _ in attempts[:-1]] + [{}]
         with ExitStack() as stack:
             stack.enter_context(patch.dict(os.environ, PHOTO_TABLE="fixture"))
             stack.enter_context(patch.object(photos, "aws_client", side_effect=clients.__getitem__))
-            stack.enter_context(patch.object(photos, "time", return_value=1765500007))
+            times = [1765500000 + seconds for seconds in attempts]
+            stack.enter_context(patch.object(photos, "time", side_effect=times))
             device = stack.enter_context(subprocess.Popen(
-                [self.wire, channel], stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+                [self.wire, channel, *map(str, attempts)], stdin=subprocess.PIPE, stdout=subprocess.PIPE))
             event = read_event(device.stdout)
             with self.assertRaises(TimeoutError):
                 photos.ingest(event, None)
             item = db.put_item.call_args.kwargs["Item"]
             db.put_item.side_effect = Duplicate(item)
+            for _ in attempts[1:-1]:
+                retry = read_event(device.stdout)
+                self.assertEqual(event, retry)
+                with self.assertRaises(TimeoutError):
+                    photos.ingest(retry, None)
             retry = read_event(device.stdout)
             self.assertEqual(event, retry)
             photos.ingest(retry, None)
@@ -75,4 +85,5 @@ class PhotoRoundtripTests(unittest.TestCase):
         self.assertEqual(item["revision"], {"N": "42"})
         self.assertEqual(item["jpeg"], {"B": b"\xff\xd8\x00\x0a\xff\xd9"})
         ack = call(topic="smartshelf/row-2/" + suffix, qos=1, payload=payload)
-        self.assertEqual(broker.publish.call_args_list, [ack, ack])
+        self.assertEqual(db.put_item.call_count, len(attempts))
+        self.assertEqual(broker.publish.call_args_list, [ack] * len(attempts))

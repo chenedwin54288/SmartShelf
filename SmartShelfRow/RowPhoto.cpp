@@ -17,6 +17,7 @@ const char *photoErrorName(PhotoError error) {
 
 namespace {
 constexpr uint32_t PHOTO_CLOCK_MARGIN_SECONDS = 60;
+constexpr uint32_t TEST_PHOTO_MAX_AGE_SECONDS = 120;
 
 bool enteredLowStock(const RowState &before, const RowState &after) {
   return after.product[0] && after.count <= 1 &&
@@ -24,29 +25,21 @@ bool enteredLowStock(const RowState &before, const RowState &after) {
 }
 }
 
-bool RowPhoto::fresh(uint32_t epoch) const {
+bool RowPhoto::freshForTest(uint32_t epoch) const {
   if (!epoch || !capturedAt) return false;
   if (epoch < capturedAt) return capturedAt - epoch <= PHOTO_CLOCK_MARGIN_SECONDS;
-  return epoch - capturedAt < PHOTO_PENDING_SECONDS;
-}
-
-bool RowPhoto::freshSinceCapture(uint32_t now) const {
-  return reasons && now - capturedAtMs < PHOTO_PENDING_SECONDS * 1000;
-}
-
-bool RowPhoto::supersedes(const RowPhoto &pending, uint32_t now) const {
-  if (!freshSinceCapture(now)) return false;
-  return !pending.freshSinceCapture(now) || now - capturedAtMs <= now - pending.capturedAtMs;
+  return epoch - capturedAt < TEST_PHOTO_MAX_AGE_SECONDS;
 }
 
 bool RowPhoto::stampForUpload(uint32_t epoch, uint32_t now) {
-  if (!freshSinceCapture(now)) return false;
+  if (!reasons || !epoch) return false;
+  // Stamp once after clock sync. The server keys each capture by time and ID.
   if (!capturedAt) {
     const uint32_t age = (now - capturedAtMs) / 1000;
     if (epoch <= age) return false;
     capturedAt = epoch - age;
   }
-  return fresh(epoch);
+  return true;
 }
 
 uint8_t RowPhotoSelector::select(CaptureOutcome outcome, const RowState &before, const RowState &after,
