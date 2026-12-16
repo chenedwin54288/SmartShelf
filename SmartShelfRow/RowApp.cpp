@@ -8,12 +8,14 @@
 #include <cstring>
 
 #include "RowController.h"
+#include "RowSelection.h"
 #include "RowSleep.h"
 #include "RowSync.h"
 #include "RowVision.h"
 
 namespace {
 RowController row;
+RowSelection selection;
 
 constexpr uint32_t DEBOUNCE_MS = 35;
 constexpr uint8_t CALIBRATION_SAMPLES = 10;
@@ -96,6 +98,18 @@ void printInventory() {
                 static_cast<unsigned>(state.count), alertName(state.alert));
 }
 
+void printLink(bool force) {
+  if (selection.mode != RowMode::LowPower) return;
+  static RowLink previous = {"", false, 0};
+  const auto link = rowLink();
+  if (!force && !strcmp(link.radio, previous.radio) && previous.mqtt == link.mqtt &&
+      previous.ack == link.ack) return;
+  Serial.printf("C WiFi %s | radio %s | MQTT %s | ack %lu\n",
+                selection.wifiName(), link.radio, link.mqtt ? "online" : "offline",
+                static_cast<unsigned long>(link.ack));
+  previous = link;
+}
+
 void printStatus() {
   const RowStrategy &policy = row.strategy();
   const char *monitoring = !row.running() ? "paused" :
@@ -106,15 +120,19 @@ void printStatus() {
                 !policy.usesScale ? "power-down" : calibrated() ? "calibrated" : "uncalibrated",
                 camera);
   Serial.printf("Automatic camera requests %lu\n", static_cast<unsigned long>(row.cameraChecks()));
+  printLink(true);
   printInventory();
   if (row.assigned()) Serial.printf("Unit weight %.2f g\n", row.state().unitGrams);
-  if (policy.sleeps) {
+  if (selection.deepSleep()) {
     printRowSleepStatus(wake, wakeBaseline, calibration.offset, calibration.countsPerGram);
+  } else if (policy.sleeps) {
+    Serial.println("C connected reference. CPU awake, ULP inactive, camera on demand.");
   }
 }
 
 void printHelp() {
   Serial.println("mode a (vision) | mode b (fusion) | mode c (low-power fusion) | mode d (weight)");
+  Serial.println("mode c wake (default) | mode c off (ULP, no AWS) | mode c connected (awake)");
   Serial.println("start | stop | status | register | register <label> (D) | reset | t | c <grams>");
 }
 
@@ -125,13 +143,15 @@ bool applyHardware() {
   return !standbyPending && startRowVision();
 }
 
-void selectMode(RowMode mode) {
-  if (!inventoryStoreReady || inventoryStore.putUChar(MODE_KEY, static_cast<uint8_t>(mode)) != 1) {
+void selectMode(RowSelection next) {
+  if (!inventoryStoreReady || inventoryStore.putUChar(MODE_KEY, next.savedCode()) != 1) {
     Serial.println("Could not save mode. Selection unchanged.");
     return;
   }
+  selection = next;
+  setRowOffline(selection.offline());
   resumeRowSync();
-  row.selectMode(mode);
+  row.selectMode(selection.mode);
   applyHardware();
   printStatus();
   Serial.println("Mode saved. Send start to monitor.");
@@ -154,9 +174,9 @@ void handleCommand(const char *command) {
     return;
   }
   if (strncmp(command, "mode ", 5) == 0) {
-    RowMode mode;
-    if (strlen(command) == 6 && parseMode(command[5], mode)) selectMode(mode);
-    else Serial.println("Use mode a, mode b, mode c or mode d");
+    RowSelection next;
+    if (RowSelection::parse(command + 5, next)) selectMode(next);
+    else Serial.println("Use mode a, mode b, mode c [wake|off|connected] or mode d");
     return;
   }
   if (strcmp(command, "start") == 0) {
@@ -318,14 +338,17 @@ void printFeedback(Feedback feedback) {
 void pollCamera(uint32_t now) {
   // Drain cancelled frames too. Their old tokens cannot affect the new mode.
   pollRowVision(row, now);
-  if (standbyPending && !rowVisionBusy()) {
+  // Keep camera timing the same in every C trial. Never keep the sensor
+  // active just to wait for an AWS acknowledgement after a completed event.
+  const bool idleCamera = selection.mode == RowMode::LowPower && row.idle() && rowVisionActive();
+  if ((standbyPending || idleCamera) && !rowVisionBusy() && !row.captureDue(now)) {
     standbyPending = false;
     Serial.println(standbyRowVision() ? "Camera standby" : "Camera standby unverified");
   }
 }
 
 void pollSleep(uint32_t now) {
-  if (!row.strategy().sleeps) return;
+  if (!selection.deepSleep()) return;
   if (!row.readyForSleep(now) || rowVisionBusy() || row.state().revision != savedRevision ||
       calibrationStep != CalibrationStep::Idle || digitalRead(REGISTER_PIN) == LOW ||
       digitalRead(RESET_PIN) == LOW) {
@@ -334,7 +357,9 @@ void pollSleep(uint32_t now) {
   }
   if (!prepareRowSyncForSleep()) return;
   if (standbyRowVision()) {
-    Serial.println("C entering deep sleep. Register wakes and pauses.");
+    printLink(true);
+    Serial.println("C entering deep sleep. Reconnect USB power to change modes.");
+    Serial.flush();
     sleepUntilChange(row, calibration.offset, calibration.countsPerGram);
   }
   // A failed sleep setup must leave controls and the sensor accessible.
@@ -349,6 +374,14 @@ void pollSleep(uint32_t now) {
 
 }  // namespace
 
+bool savedRowOffline() {
+  Preferences saved;
+  if (!saved.begin("shelf-stock", true)) return false;
+  const auto stored = RowSelection::restore(saved.getUChar(MODE_KEY, 'B'));
+  saved.end();
+  return stored.offline();
+}
+
 void startRow(const char *startupMessage) {
   Serial.println(startupMessage);
   inventoryStoreReady = inventoryStore.begin("shelf-stock");
@@ -360,9 +393,9 @@ void startRow(const char *startupMessage) {
     row.restore(stored);
     savedRevision = stored.revision;
   }
-  RowMode mode = RowMode::Fusion;
-  if (inventoryStoreReady) parseMode(inventoryStore.getUChar(MODE_KEY, 'B'), mode);
-  row.selectMode(mode);
+  if (inventoryStoreReady) selection = RowSelection::restore(inventoryStore.getUChar(MODE_KEY, 'B'));
+  row.selectMode(selection.mode);
+  setRowOffline(selection.offline());
   wake = takeRowWake(row);
   wakeBaseline = row.checkedWeight();
   if (wake != RowWake::Cold && row.strategy().sleeps) resumeRowVisionStandby();
@@ -370,7 +403,7 @@ void startRow(const char *startupMessage) {
   if (wake == RowWake::SensorFault) Serial.println("ULP lost HX711 samples. Check wiring and send start.");
   // A cold boot in C stays reachable over USB. A scale wake resumes the
   // experiment, while Register is the way back to the serial controls.
-  if (!row.strategy().sleeps || wake == RowWake::Weight) row.start(millis());
+  if (!row.strategy().sleeps || (selection.deepSleep() && wake == RowWake::Weight)) row.start(millis());
   scale.begin(HX711_DATA, HX711_CLOCK);
   registerButton.begin();
   resetButton.begin();
@@ -401,6 +434,11 @@ void pollRow(RowCommandHandler handleExtraCommand) {
   printFeedback(row.takeFeedback());
   if (row.state().revision != previousRevision) printInventory();
   persistInventory(millis());
+  static uint32_t lastLinkReport = 0;
+  if (millis() - lastLinkReport >= 100) {
+    lastLinkReport = millis();
+    printLink(false);
+  }
   pollSleep(millis());
   delay(1);
 }

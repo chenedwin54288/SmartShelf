@@ -108,7 +108,7 @@ For a 20.92 g unit, a one-item reading must be between 15.92 and 25.92 g. A disa
 
 C inherits B's trigger and decision. The difference is who monitors the shelf between events.
 
-1. The sketch waits for stable weight, a saved assignment and no pending inference. It lets [RowSync.cpp](SmartShelfRow/RowSync.cpp) finish network work, then puts the camera in standby and stops its clock.
+1. All three C policies put the camera in standby and stop its clock after a check completes, before waiting for the network. In the two sleeping variants the sketch waits for stable weight, a saved assignment, no pending inference and confirmation that [RowSync.cpp](SmartShelfRow/RowSync.cpp) has stopped Wi-Fi.
 2. [RowSleep.cpp](SmartShelfRow/RowSleep.cpp) saves the last observed weight, inventory revision and request count in RTC memory. The measured weight matters when a wrong item is present but the confirmed count is zero.
 3. [RowUlp.cpp](SmartShelfRow/RowUlp.cpp) reads 24 bits from the HX711 about every 125 ms. The 25th clock selects channel A at gain 128. Nine consecutive readings must stay at least 5 g above or below the baseline and within 2 g of the first candidate. The eight intervals between them span about one second. Direction changes and larger jumps restart the window. A missing or in-band reading breaks the sequence. Sixteen consecutive missing or invalid conversions cause a separate fault wake.
 4. The CPU restores the saved state and checks fresh weight samples for another second. A disturbance that has disappeared leaves the camera in standby. Once the change is confirmed, the driver starts and the controller checks the weight again before requesting a frame. USB disconnects in deep sleep. Fault and control wakes pause monitoring.
@@ -119,9 +119,35 @@ For an idle test, record USB reconnects with an untouched empty shelf, then repe
 
 The sketch puts the camera in software standby. The controller calls `processWeightOnly()` from the scale sampling path. It rounds measured mass divided by unit mass to the nearest integer, requires a count from 0 to 2 and applies the same mass tolerance as B. An invalid estimate raises `review_required` without any camera request. Equal-mass products are indistinguishable in D.
 
+## Compare Wi-Fi in Mode C
+
+Choose **C** in SmartShelf Lab, then use **C · Wi-Fi** while the XIAO is awake. Alternatively use the commands below at 115200 baud after `run-mode`. Each selection pauses monitoring and saves one byte in the existing mode setting. It preserves the calibration, product, count and alert. A cold boot in C always starts paused.
+
+| App choice | Serial command | Between events | On a confirmed change |
+| --- | --- | --- | --- |
+| Stay connected | `mode c connected` | Main CPU reads the HX711, Wi-Fi and MQTT stay active, ULP inactive | Check the item and sync |
+| Reconnect on wake | `mode c wake` or `mode c` | Deep sleep with ULP and Wi-Fi off | Wi-Fi starts on CPU wake in parallel with weight confirmation. Attempt AWS sync, then stop Wi-Fi and sleep |
+| Off even on wake | `mode c off` | Deep sleep with ULP and Wi-Fi off | Keep Wi-Fi off, check the item locally and sleep |
+
+The [ESP32-S3 loses its Wi-Fi association in deep sleep](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/sleep_modes.html). Compare **connected vs wake** to assess the whole operating policy, including CPU sleep and wake overhead. Compare **wake vs off** to estimate the extra cost of network startup, AWS transfers and waiting awake. A disconnected hotspot with retries is a different condition. Off skips network startup even in the boot menu. The latest saved count is offered to AWS once networking resumes. Offline photos and intermediate states are not replayed.
+
+1. Use the same empty, assigned shelf, products, camera view, hotspot and FNAC-28 setup each time. Leave the hotspot available even for off. Keep Arduino Serial Monitor closed when using SmartShelf Lab.
+2. Set **Live USB** and **2 min 10 s · Events**. Choose the policy and press **Start mode**. For connected, wait for radio connected and MQTT online. For wake or off, wait for **C · Sleeping**. USB disappearing then is expected.
+3. Press **Record test** and follow the cues below. Keep the item still between prompts. After the timer finishes, remove the last item and allow the shelf to settle at zero before the next trial. Let the board finish processing the removal.
+4. For connected, use **Pause**. To change a sleeping policy, reconnect only XIAO power once after the shelf goes back to sleep. Leave the meter connected. Avoid both shelf buttons on this setup. Wait through the boot menu, then select the next policy.
+5. Open **Results**. On this Mac, double-click **Compare Mode C Wi-Fi.command** to compare the latest 130-second USB run per policy. Verify the printed dates. You can also run `python3 tools/compare_c_wifi.py` from the repository root, or supply explicit paths to two or three finished USB runs with different policies.
+
+```sh
+python3 tools/compare_c_wifi.py "/path/to/connected" "/path/to/wake" "/path/to/off"
+```
+
+Compare full-run **mWh** first. Lower energy is useful only if the shelf handles the same events and meets your sync requirement. The tool also reports mean mW and energy for 0–30 s and 31–130 s, including the gaps between events. It checks timing and policy labels and flags incomplete telemetry or different observed inventory sequences. Older unlabelled recordings cannot establish the selected Wi-Fi policy.
+
+`status` reports the selected policy, radio, MQTT session and latest acknowledged inventory **revision** for this boot. The ACK starts at zero on each wake and can remain positive after the radio stops. It does not confirm individual photos. The CSV link columns carry the last serial observation. USB can miss a short wake. Check any missing evidence against AWS and the event log before drawing conclusions.
+
 ## Repeat the experiment
 
-For each mode, select it, send `start` and begin with a confirmed empty, assigned shelf. Exclude the startup prompt and any Wi-Fi setup from the measurement window. Let C enter sleep before measuring idle power. Use the same products, placement, network configuration and time window for every run.
+For each mode, select it, send `start` and begin with a confirmed empty, assigned shelf. Exclude cold boot and initial setup. Include every event-driven reconnect. Let C wake and C off enter sleep before measuring idle power. Use the same products, placement, network configuration and time window for every run.
 
 | Elapsed time | Action |
 | --- | --- |
@@ -179,4 +205,4 @@ The [AWS SAM template](cloud/template.yaml) and [backend source](cloud/src) impl
 
 For a provisioned deployment, copy [secrets.example.h](SmartShelfRow/secrets.example.h) to `SmartShelfRow/secrets.h` locally. Supply the Wi-Fi details, IoT endpoint hostname, matching Thing name (`row-1` through `row-3`), root CA, device certificate and private key. Keep this file and builds made with it private.
 
-A, B and D keep the sync worker active. C reconnects on wake. It waits for acknowledgement or a six-second grace period before stopping Wi-Fi. A network operation already in progress can extend this interval. The next wake offers the latest saved state again. The device publishes to `smartshelf/<row-id>/events` and receives acknowledgements on `smartshelf/<row-id>/ack`.
+A, B, D and C connected keep the sync worker active. C off suppresses network work. C wake reconnects on wake and waits for acknowledgement or a six-second grace period before stopping Wi-Fi. A network operation already in progress can extend this interval. The next wake offers the latest saved state again. The device publishes to `smartshelf/<row-id>/events` and receives acknowledgements on `smartshelf/<row-id>/ack`.

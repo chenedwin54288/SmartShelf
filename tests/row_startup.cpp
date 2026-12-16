@@ -17,13 +17,14 @@ WakeCause esp_sleep_get_wakeup_cause() { return cause; }
 void startRowNetwork() { networkStarted = true; }
 bool rowWifiConnected() { return connected; }
 
-static StartupMode boot(std::string input, bool wifi, WakeCause wake = ESP_SLEEP_WAKEUP_UNDEFINED) {
+static StartupMode boot(std::string input, bool wifi, WakeCause wake = ESP_SLEEP_WAKEUP_UNDEFINED,
+                        bool allowNetwork = true) {
   now = 0;
   cause = wake;
   networkStarted = false;
   connected = wifi;
   Serial = {input, "", 0};
-  return selectStartupMode();
+  return selectStartupMode(allowNetwork);
 }
 
 int main() {
@@ -33,6 +34,10 @@ int main() {
   assert(networkStarted && now == 10000);
   assert(boot("status\n", true) == StartupMode::Running && now == 30000);
   assert(boot("test-mode invalid-long-command\n", false) == StartupMode::Running && now == 40000);
+  assert(boot("status\n", false, ESP_SLEEP_WAKEUP_UNDEFINED, false) == StartupMode::Running);
+  assert(!networkStarted && now == 30000);
+  assert(boot("run-mode\n", false, ESP_SLEEP_WAKEUP_UNDEFINED, false) == StartupMode::Running);
+  assert(!networkStarted && now == 0);
   for (auto wake : {ESP_SLEEP_WAKEUP_ULP, ESP_SLEEP_WAKEUP_EXT1}) {
     assert(boot("test-mode\n", false, wake) == StartupMode::Running);
     assert(!networkStarted && now == 0 && Serial.pos == 0 && Serial.output.empty());

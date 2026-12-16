@@ -10,7 +10,7 @@ SKETCH_NAME = "SmartShelfWokwi"
 BOARD = "esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default"
 SHARED_SOURCES = (
     "RowApp.cpp", "RowApp.h", "RowController.cpp", "RowController.h",
-    "RowStrategy.cpp", "RowStrategy.h", "RowTypes.h", "RowSleep.h",
+    "RowStrategy.cpp", "RowStrategy.h", "RowTypes.h", "RowSleep.h", "RowSelection.h",
     "RowVision.h", "RowSync.h", "RowPhoto.h", "RowMode.h", "RowDetection.h",
 )
 BENCH_SOURCES = (f"{SKETCH_NAME}.ino", "BenchVision.cpp", "BenchVision.h", "OfflineSync.cpp")

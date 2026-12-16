@@ -69,5 +69,5 @@ void printRowSleepStatus(RowWake wake, float baselineGrams, int32_t offset, floa
   } else if (wake == RowWake::SensorFault) {
     Serial.println("ULP sensor fault wake");
   }
-  Serial.println("C sleeps when assigned and stable. Press Register to wake and pause.");
+  Serial.println("C sleeps when assigned and stable. Reconnect USB power to change modes.");
 }

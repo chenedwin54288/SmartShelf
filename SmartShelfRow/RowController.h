@@ -13,6 +13,7 @@ class RowController {
   bool start(uint32_t now);
   void stop();
   bool running() const { return running_; }
+  bool idle() const { return operation_ == Operation::Idle; }
   bool readyForSleep(uint32_t now) const;
   float checkedWeight() const { return checkedWeight_; }
   uint32_t cameraChecks() const { return cameraChecks_; }

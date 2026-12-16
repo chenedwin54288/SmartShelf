@@ -4,6 +4,8 @@ SmartShelf tracks inventory across three shelf rows. Each row holds up to two un
 
 ## Four-mode power experiment
 
+For the [Mode C Wi-Fi comparison](POWER-CONSUMPTION.md#compare-wi-fi-in-mode-c), use `mode c connected`, `mode c wake` or `mode c off` in the same firmware. The connected reference keeps the main CPU awake. Wake and off use ULP deep sleep.
+
 Use [one firmware and the four-mode guide](POWER-CONSUMPTION.md) to compare vision only (A), sensor fusion (B), low-power fusion with the ESP32-S3 ULP (C) and weight only (D). At the [startup prompt](SmartShelfRow/README.md#choose-a-mode-on-startup), send `run-mode` or wait for the timeout. Choose an experiment with `mode a` through `mode d`, then send `start`. B and C have no periodic camera checks. The guide includes the implementation, test sequence, hardware findings and a note about waking C safely.
 
 ## Start here

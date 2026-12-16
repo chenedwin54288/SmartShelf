@@ -5,16 +5,18 @@
 #include <esp_sleep.h>
 #include <cstring>
 
-StartupMode selectStartupMode() {
+StartupMode selectStartupMode(bool allowNetwork) {
   // Wake handling must restore RTC state immediately, before starting Wi-Fi.
   const auto wake = esp_sleep_get_wakeup_cause();
   if (wake == ESP_SLEEP_WAKEUP_ULP || wake == ESP_SLEEP_WAKEUP_EXT1) return StartupMode::Running;
 
   constexpr uint32_t WIFI_WAIT_MS = 10000;
   constexpr uint32_t MODE_WAIT_MS = 30000;
-  startRowNetwork();
-  const uint32_t startedAt = millis();
-  while (!rowWifiConnected() && millis() - startedAt < WIFI_WAIT_MS) delay(25);
+  if (allowNetwork) {
+    startRowNetwork();
+    const uint32_t startedAt = millis();
+    while (!rowWifiConnected() && millis() - startedAt < WIFI_WAIT_MS) delay(25);
+  }
 
   Serial.println("Enter test-mode or run-mode within 30 seconds. Default: run-mode.");
   const uint32_t promptedAt = millis();

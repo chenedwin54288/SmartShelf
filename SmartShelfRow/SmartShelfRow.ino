@@ -15,7 +15,7 @@ bool scaleDataReleased() {
 
 void setup() {
   Serial.begin(115200);
-  mode = selectStartupMode();
+  mode = selectStartupMode(!savedRowOffline());
   if (mode == StartupMode::Running) {
     startRow("SmartShelf row starting in run-mode");
     return;

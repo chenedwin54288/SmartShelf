@@ -40,7 +40,12 @@ WiFiClientSecure tls;
 PubSubClient mqtt(tls);
 char eventsTopic[40];
 char ackTopic[40];
-uint32_t acknowledged = 0;
+std::atomic<uint32_t> acknowledged{0};
+// Only the network worker operates the radio after startup. The sketch and
+// camera task can inhibit new work immediately, including during a TLS retry.
+std::atomic<bool> offline{false};
+std::atomic<bool> radioStopped{true};
+std::atomic<bool> mqttOnline{false};
 uint32_t sentRevision = 0;
 StartupMode selectedMode = StartupMode::Running;
 bool wifiStarted = false;
@@ -168,6 +173,7 @@ bool publish(const RowState &state) {
 }
 
 void connectWiFi() {
+  radioStopped = false;
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -203,21 +209,28 @@ void syncTask(void *) {
 
   for (;;) {
     if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
-    if (drainFinished(pending)) {
-      if (mqtt.connected()) mqtt.disconnect();
-      tls.stop();
-      WiFi.setAutoReconnect(false);
-      if (!WiFi.mode(WIFI_OFF)) {
-        WiFi.setAutoReconnect(true);
-        vTaskDelay(pdMS_TO_TICKS(50));
-        continue;
+    if (offline || drainFinished(pending)) {
+      if (!radioStopped) {
+        mqttOnline = false;
+        if (mqtt.connected()) mqtt.disconnect();
+        tls.stop();
+        WiFi.setAutoReconnect(false);
+        if (!WiFi.mode(WIFI_OFF)) {
+          vTaskDelay(pdMS_TO_TICKS(50));
+          continue;
+        }
+        radioStopped = true;
       }
-      if (pending.state.revision > acknowledged) {
+      if (!offline && pending.state.revision > acknowledged) {
         Serial.println("AWS acknowledgement pending, retrying saved state on next wake");
       }
       stoppedSleepId.store(pending.sleepId);
-      // An event may arrive before the sketch actually enters deep sleep.
+      // A new inventory snapshot can arrive while offline. Recheck the
+      // requested policy before powering up, even for a cancelled sleep.
       xQueueReceive(pendingQueue, &pending, portMAX_DELAY);
+      continue;
+    }
+    if (radioStopped) {
       connectWiFi();
       lastConnect = millis() - RETRY_MS;
       continue;
@@ -243,7 +256,7 @@ void syncTask(void *) {
           // Recheck after TLS in case the latest revision or sleep ID changed.
           if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
           const RowState &state = pending.state;
-          if (!drainFinished(pending)) {
+          if (!offline && !drainFinished(pending)) {
             if (state.revision > acknowledged &&
                 (state.revision != sentRevision || millis() - lastSend >= RETRY_MS) &&
                 publish(state)) {
@@ -260,6 +273,8 @@ void syncTask(void *) {
     } else if (mqtt.connected()) {
       tls.stop();
     }
+    mqttOnline = mqtt.connected();
+    if (offline) continue;
     const auto currentEpoch = static_cast<uint32_t>(time(nullptr));
     if (selectedMode == StartupMode::Running) processPendingPhoto(mqtt.connected(), currentEpoch);
     else processDetectionResult(mqtt.connected(), currentEpoch);
@@ -269,12 +284,42 @@ void syncTask(void *) {
 }
 
 void startRowNetwork() {
-  if (wifiStarted) return;
+  if (wifiStarted || offline) return;
   connectWiFi();
   wifiStarted = true;
 }
 
 bool rowWifiConnected() { return WiFi.status() == WL_CONNECTED; }
+
+RowLink rowLink() {
+  const bool stopped = radioStopped.load();
+  const bool associated = !stopped && rowWifiConnected();
+  return {stopped ? "off" : offline ? "stopping" : associated ? "connected" : "connecting",
+          associated && mqttOnline, acknowledged.load()};
+}
+
+void setRowOffline(bool disabled) {
+  if (offline.exchange(disabled) == disabled) return;
+  if (disabled) {
+    RowPhoto discarded;
+    portENTER_CRITICAL(&photoLock);
+    discarded = pendingPhoto;
+    pendingPhoto = {};
+    portEXIT_CRITICAL(&photoLock);
+    free(discarded.jpeg);
+  }
+  // Snapshot and policy changes use the same wake-up path. The latest
+  // revision survives offline use, but photos are never queued for replay.
+  latest.sleepId = 0;
+  if (pendingQueue) xQueueOverwrite(pendingQueue, &latest);
+  else if (disabled && wifiStarted) {
+    WiFi.setAutoReconnect(false);
+    if (WiFi.mode(WIFI_OFF)) {
+      radioStopped = true;
+      wifiStarted = false;
+    }
+  }
+}
 
 bool startRowSync(StartupMode mode, bool cameraReady) {
   if (syncStarted) return mode == selectedMode;
@@ -335,7 +380,7 @@ void resumeRowSync() {
 }
 
 uint32_t rowPhotoTime() {
-  if (!pendingQueue && !detectionResults) return 0;
+  if (offline || (!pendingQueue && !detectionResults)) return 0;
   const time_t epoch = time(nullptr);
   return epoch >= EARLIEST_VALID_TIME ? static_cast<uint32_t>(epoch) : 0;
 }
@@ -344,7 +389,7 @@ void offerRowPhoto(const RowPhoto &photo) {
   const auto epoch = rowPhotoTime();
   RowPhoto discarded = photo;
   portENTER_CRITICAL(&photoLock);
-  if (photo.supersedes(pendingPhoto, epoch)) {
+  if (!offline && photo.supersedes(pendingPhoto, epoch)) {
     discarded = pendingPhoto;
     pendingPhoto = photo;
   }
@@ -359,6 +404,8 @@ void offerDetectionResult(const DetectionResult &result) {
 #else
 void startRowNetwork() {}
 bool rowWifiConnected() { return false; }
+void setRowOffline(bool) {}
+RowLink rowLink() { return {"unavailable", false, 0}; }
 bool startRowSync(StartupMode, bool) { return false; }
 void offerSnapshot(const RowState &) {}
 bool prepareRowSyncForSleep() { return true; }

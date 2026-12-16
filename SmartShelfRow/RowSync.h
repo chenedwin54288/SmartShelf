@@ -5,6 +5,13 @@
 
 void startRowNetwork();
 bool rowWifiConnected();
+struct RowLink {
+  const char *radio;
+  bool mqtt;
+  uint32_t ack;
+};
+void setRowOffline(bool offline);
+RowLink rowLink();
 bool startRowSync(StartupMode mode, bool cameraReady);
 void offerSnapshot(const RowState &state);
 

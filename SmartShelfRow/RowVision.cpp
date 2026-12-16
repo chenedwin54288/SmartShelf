@@ -344,6 +344,8 @@ void resumeRowVisionStandby() {
   cameraState = CameraState::Standby;
 }
 
+bool rowVisionActive() { return cameraState == CameraState::Active; }
+
 const char *rowVisionStatus() {
   if (cameraState == CameraState::Standby) return "standby";
   if (cameraState == CameraState::Active) return "enabled";

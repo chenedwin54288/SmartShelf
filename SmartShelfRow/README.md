@@ -43,7 +43,7 @@ Connect the load cell to the HX711 excitation and signal terminals using the loa
 
 ### Choose a mode on startup
 
-After a cold boot, the board waits up to 10 seconds for Wi-Fi. The Serial Monitor prompt reads `Enter test-mode or run-mode within 30 seconds. Default: run-mode.`
+After a cold boot, the board waits up to 10 seconds for Wi-Fi unless the saved policy is `mode c off`. The Serial Monitor prompt reads `Enter test-mode or run-mode within 30 seconds. Default: run-mode.` Explicitly selecting Test enables networking for camera requests even when the saved Running policy is offline.
 
 - **Running** — send `run-mode` or let the 30-second prompt expire. The board restores the saved A–D mode, product assignment and calibration. Monitoring works offline. C starts paused after a cold boot. ULP and button wakes from deep sleep skip the startup menu.
 - **Test** — send `test-mode` to enable manual camera checks from the [AWS dashboard](#6-open-the-aws-dashboard). This boot skips weighing, registration, inventory resets and automatic checks. A manual camera request leaves the saved inventory and A–D selection intact.
@@ -59,7 +59,12 @@ One upload includes all four [strategies](RowStrategy.cpp). In Running, send one
 | `mode a` | Vision only | Powered down | Active. Check 1 s after the previous check finishes | Awake, connected |
 | `mode b` | Sensor fusion | Active | Active. Check after a stable weight change | Awake, connected |
 | `mode c` | Low-power fusion | ULP samples during sleep | Software standby in sleep. Check after confirming the weight change on the main CPU | Deep sleep between events, reconnect on wake |
+| `mode c wake` | Same as `mode c` | ULP samples during sleep | Standby between checks | Reconnect Wi-Fi and attempt AWS sync on wake |
+| `mode c off` | Offline control | ULP samples during sleep | Standby between checks | Deep sleep, Wi-Fi disabled even while awake |
+| `mode c connected` | Connected reference | Main CPU reads the HX711 | Standby between checks | CPU awake with Wi-Fi and MQTT, ULP inactive |
 | `mode d` | Weight only | Active | Software standby. No inference | Awake, connected |
+
+[RowSelection.h](RowSelection.h) stores the mode and Wi-Fi choice together. A plain `mode c` always selects reconnect on wake. See the [Wi-Fi comparison instructions](../POWER-CONSUMPTION.md#compare-wi-fi-in-mode-c) for the Mac controls and measurement procedure.
 
 **B and C have no periodic AI checks.** A manual registration is a separate camera request. For each weight event, the controller can retry one unclear result after 1 s. A stable reading with no change never schedules another check, even during an alert. An equal-weight swap with no settled intermediate change is invisible to both modes. For the wrong-product test, remove the correct item and wait for the empty row to be confirmed before adding the wrong one.
 
@@ -78,7 +83,7 @@ D rounds the measured mass to a unit count and checks the tolerance below. An im
 
 1. Select `mode b`. Calibrate if needed. With one correct item on the shelf, send `register` and wait for count 1. If you already have a valid assignment with unit weight, reuse it.
 2. Send `start`, remove the item, and wait for count 0 with the product still assigned. Keep this assignment between runs. An assignment made from scratch in A has no unit weight. Use `reset` and register in B before a scale-based trial in that case.
-3. Send the desired mode command, then `start`. Check that the initial shelf is empty and stable. In C let the row enter sleep. Start the external power recording after setup so you can compare idle power across runs.
+3. Send the desired mode command, then `start`. Check that the initial shelf is empty and stable. In C wait for sleep with wake/off or an online MQTT connection with connected. Start the external power recording after setup so you can compare idle power across runs.
 4. Leave the shelf empty for 30 s. At 31 s place the correct item, at 46 s remove it, at 61 s place a wrong product, at 76 s remove it, and at 91 s place the correct item again. These are operator actions. Firmware decisions have no knowledge of the schedule.
 5. After recording, send `stop` while awake or follow the wake instructions below for C. Remove the final item and let the row confirm zero in a running mode before the next trial. Use the same camera framing, products, network and measurement window each time.
 
@@ -169,7 +174,7 @@ stateDiagram-v2
 3. Upload the sketch and use the real camera and shelf items to exercise the AWS connection.
 4. In the AWS IoT MQTT test client, subscribe to `smartshelf/row-1/#`, substituting your row ID. Press Reset or register a product. The device sends the snapshot on `/events` over MQTT/TLS port `8883`. The backend replies with its revision on `/ack`. Check the dashboard for the resulting state. [AWS MQTT test client guide](https://docs.aws.amazon.com/iot/latest/developerguide/view-mqtt-messages.html)
 
-A build without `secrets.h` runs the local workflow. With AWS enabled, the device saves the latest snapshot and retries it while awake. In C the sync worker waits for acknowledgement or a six-second grace period before shutting down Wi-Fi. A connection already in progress may extend this time. The next wake offers the latest saved state again. There is no periodic network wake.
+A build without `secrets.h` runs the local workflow. With AWS enabled, the device saves the latest snapshot and retries it while online. In C wake the sync worker waits for acknowledgement or a six-second grace period before shutting down Wi-Fi. A connection already in progress may extend this time. The next wake offers the latest saved state again. There is no periodic network wake. C off skips cloud work, and C connected keeps the worker active.
 
 ## Local tests
 

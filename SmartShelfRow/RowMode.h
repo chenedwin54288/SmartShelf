@@ -2,4 +2,4 @@
 
 enum class StartupMode { Running, Test };
 
-StartupMode selectStartupMode();
+StartupMode selectStartupMode(bool allowNetwork = true);

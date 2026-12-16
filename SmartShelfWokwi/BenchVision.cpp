@@ -49,6 +49,7 @@ bool startRowVision() { active = true; return true; }
 void resumeRowVisionStandby() { active = false; }
 bool standbyRowVision() { active = false; return true; }
 bool rowVisionBusy() { return false; }
+bool rowVisionActive() { return active; }
 const char *rowVisionStatus() { return active ? "simulated" : "standby"; }
 
 void pollRowVision(RowController &row, uint32_t now) {
