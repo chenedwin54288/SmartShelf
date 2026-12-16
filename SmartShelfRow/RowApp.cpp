@@ -254,6 +254,7 @@ void pollSleep(uint32_t now) {
   }
   if (!parkCamera() || !prepareRowSyncForSleep()) return;
 
+  Serial.printf("TIMING t=%lu ms sleep request complete\n", (unsigned long)millis());
   Serial.println("Running: entering deep sleep");
   Serial.flush();
   if (sleepUntilChange(row, calibration.offset, calibration.countsPerGram)) return;
@@ -321,6 +322,8 @@ void pollRow(RowCommandHandler handleExtraCommand) {
   printFeedback(row.takeFeedback());
   const RowState &state = row.state();
   if (state.revision != previousRevision) {
+    Serial.printf("TIMING t=%lu ms inventory changed | revision=%lu\n",
+                  (unsigned long)millis(), (unsigned long)state.revision);
     Serial.printf("Product %s | Count %u | Alert %s\n",
                   row.assigned() ? state.product : "unassigned",
                   static_cast<unsigned>(state.count), alertName(state.alert));

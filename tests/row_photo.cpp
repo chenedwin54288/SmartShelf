@@ -108,14 +108,37 @@ void retriesUntilMatchingAckAcrossTimerWrap() {
     assert(delivery.photo.capturedAt == 1765500000);
     delivery.recordAttempt(now);
     assert(delivery.attempts() == i + 1);
+    assert(delivery.timing().sinceFirst(now + 298) == elapsed + 298);
+    assert(delivery.timing().sinceLatest(now + 298) == 298);
     assert(!delivery.due(now));
     assert(!delivery.due(now + PHOTO_RETRY_MS - 1));
     assert(!rowDrainFinished(8, 8, delivery.active()));
   }
   assert(delivery.matchesAck(reinterpret_cast<const uint8_t *>(id), strlen(id), false));
   delivery.clear();
+  assert(!delivery.attempts());
+  assert(!delivery.timing().first && !delivery.timing().latest);
   assert(!delivery.due(start + 300 * PHOTO_RETRY_MS));
   assert(rowDrainFinished(8, 8, delivery.active()));
+}
+
+void separatesWifiFromAddressWait() {
+  RowLinkTiming link;
+  const uint32_t start = UINT32_MAX - 100;
+  link.begin(start);
+  link.connected(start + 150);
+  assert(link.hasLink && !link.hasIp);
+  link.gotIp(start + 20250);
+  assert(link.hasIp && link.associationMs() == 150 && link.addressMs() == 20100);
+  link.disconnected(start + 20700);
+  assert(!link.hasIp && !link.hasLink);
+  link.disconnected(start + 20850);
+  link.connected(start + 21100);
+  assert(!link.hasIp);
+  link.gotIp(start + 21125);
+  assert(link.associationMs() == 400 && link.addressMs() == 25);
+  link.begin(30000);
+  assert(!link.hasIp && !link.hasLink);
 }
 
 void sleepRequiresBothReceipts() {
@@ -152,6 +175,7 @@ void framesWireMetadata() {
 }
 
 int main() {
+  separatesWifiFromAddressWait();
   confirmsOnlyTheMatchingCapture();
   retriesUntilMatchingAckAcrossTimerWrap();
   sleepRequiresBothReceipts();

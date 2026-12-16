@@ -10,7 +10,13 @@ RowMode mode = RowMode::Running;
 
 void setup() {
   Serial.begin(115200);
-  mode = isRowSleepWake() ? RowMode::Running : selectStartupMode();
+  const bool wake = isRowSleepWake();
+  const uint32_t started = millis();
+  mode = wake ? RowMode::Running : selectStartupMode();
+  const uint32_t selected = millis();
+  Serial.printf("TIMING t=%lu ms %s | startup_selection=%lu ms\n",
+                (unsigned long)selected, wake ? "shelf wake" : "cold boot",
+                (unsigned long)(selected - started));
   if (mode == RowMode::Running) {
     startRow("SmartShelf row starting", true);
     return;

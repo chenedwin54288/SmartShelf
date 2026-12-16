@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RowPhoto.h"
+#include "RowTiming.h"
 #include <cstdlib>
 #include <cstring>
 
@@ -32,18 +33,18 @@ class RowPhotoDelivery {
   }
 
   bool active() const { return id[0] != '\0'; }
-  uint32_t attempts() const { return attempts_; }
+  uint32_t attempts() const { return timing_.attempts; }
+  const RowAckTiming &timing() const { return timing_; }
   bool due(uint32_t now) const {
-    return active() && (!attempts_ || now - lastAttempt_ >= PHOTO_RETRY_MS);
+    return active() && (!attempts() || timing_.sinceLatest(now) >= PHOTO_RETRY_MS);
   }
 
   void recordAttempt(uint32_t now) {
-    if (attempts_ < UINT32_MAX) ++attempts_;
-    lastAttempt_ = now;
+    timing_.sent(now);
   }
 
   bool matchesAck(const uint8_t *payload, size_t length, bool sharedAck) const {
-    if (!active() || !attempts_ || !payload) return false;
+    if (!active() || !attempts() || !payload) return false;
     constexpr char prefix[] = "photo:";
     const size_t skip = sharedAck ? sizeof(prefix) - 1 : 0;
     return length == skip + sizeof(id) - 1 &&
@@ -55,11 +56,9 @@ class RowPhotoDelivery {
     free(photo.jpeg);
     photo = {};
     id[0] = '\0';
-    attempts_ = 0;
-    lastAttempt_ = 0;
+    timing_ = {};
   }
 
  private:
-  uint32_t lastAttempt_ = 0;
-  uint32_t attempts_ = 0;
+  RowAckTiming timing_;
 };

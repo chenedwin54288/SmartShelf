@@ -65,6 +65,15 @@ The network task retries the latest inventory every five seconds and pending pho
 4. Confirm a single wrong-product image under **Running → Last 24 hours**. Remove the product, let the alert clear and repeat if needed. An unchanged alert does not request another image.
 5. To test recovery on a bench, start with a registered empty shelf and a temporarily unavailable hotspot. Trigger a wrong-product alert and wait past 15 seconds. Look for `Photo queued` and connection retries. Restore the hotspot without moving the item or resetting the board. Verify the same capture ID on `Photo attempt` and `Photo ACK`, an `Inventory ACK` for the latest revision, one image in history, and sleep after both replies.
 
+### Diagnose a slow update
+
+Open Serial Monitor at **115200 baud** and look for `TIMING`. Each `t` is milliseconds since this boot. It restarts after a deep-sleep wake. Cold boot includes Wi-Fi startup and a mode prompt. On a shelf wake the prompt is skipped. Network setup and product detection run concurrently, so their durations can overlap.
+
+1. Match the revision in `inventory changed`, `inventory send` and `inventory ACK`. `queue_to_send` measures the wait after the snapshot was queued. `write` measures the local publish call.
+2. Find the preceding `connect #` line. `Wi-Fi` includes association retries. `DHCP` runs from association to IP readiness. `clock_wait` is the time blocked waiting for a usable clock. A retained clock may allow TLS before a new NTP reply.
+3. `DNS` measures the AWS hostname lookup. `TCP_setup` includes TCP and TLS context setup, `TLS` measures the handshake and `MQTT` measures the broker connection including CONNACK. A value of `-1` means the stage was skipped or unavailable. A failed attempt and the following retry delay are logged separately.
+4. `first_send_to_ack` includes retries. `latest_send_to_ack` is measured from the most recent attempt. The receipt identifies the revision or capture, so it cannot tell which retransmission arrived. A photo has its own ACK and `capture_to_ack`. After both queues drain, look for `Running: entering deep sleep`.
+
 ## 4. Test Register and Reset
 
 ### With real products

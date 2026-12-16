@@ -2,6 +2,7 @@
 #include <cstdlib>
 
 #if __has_include("secrets.h")
+#include "RowNetworkTiming.h"
 #include "RowPhotoDelivery.h"
 #include "RowVision.h"
 #include <Arduino.h>
@@ -20,6 +21,7 @@
 #endif
 
 namespace {
+namespace timing = RowNetworkTiming;
 constexpr uint32_t RETRY_MS = 5000;
 constexpr uint32_t WIFI_RETRY_MS = 15000;
 constexpr uint32_t CLOCK_RETRY_MS = 30000;
@@ -37,18 +39,20 @@ static_assert(validRowId(ROW_ID), "ROW_ID must be row-1, row-2 or row-3");
 struct SyncRequest {
   RowState state;
   uint32_t sleepId = 0;
+  uint32_t queuedAt = 0;
 };
 SyncRequest latest;
 uint32_t nextSleepId = 0;
 std::atomic<uint32_t> stoppedSleepId{0};
 QueueHandle_t pendingQueue = nullptr;
 QueueHandle_t detectionResults = nullptr;
-WiFiClientSecure tls;
+timing::TimedClient tls;
 PubSubClient mqtt(tls);
 char eventsTopic[40];
 char ackTopic[40];
 uint32_t acknowledged = 0;
 uint32_t sentRevision = 0;
+RowAckTiming inventoryTiming;
 RowMode selectedMode = RowMode::Running;
 bool wifiStarted = false;
 bool syncStarted = false;
@@ -161,9 +165,17 @@ void processPendingPhotos(bool connected, uint32_t epoch) {
 void receivePhotoAck(const uint8_t *payload, unsigned int length) {
   for (auto &delivery : deliveries) {
     if (!delivery.matchesAck(payload, length, SHARED_PHOTO_ACK)) continue;
+    const uint32_t now = millis();
     Serial.printf("Photo ACK %s | revision %lu | %u bytes\n", delivery.id,
                   static_cast<unsigned long>(delivery.photo.revision),
                   static_cast<unsigned>(delivery.photo.jpegSize));
+    Serial.printf("TIMING t=%lu ms photo ACK | revision=%lu capture_to_ack=%lu "
+                  "first_send_to_ack=%lu latest_send_to_ack=%lu ms | attempts=%lu\n",
+                  (unsigned long)now, (unsigned long)delivery.photo.revision,
+                  (unsigned long)(now - delivery.photo.capturedAtMs),
+                  (unsigned long)delivery.timing().sinceFirst(now),
+                  (unsigned long)delivery.timing().sinceLatest(now),
+                  (unsigned long)delivery.attempts());
     delivery.clear();
     return;
   }
@@ -177,8 +189,13 @@ void receiveAck(char *topic, uint8_t *payload, unsigned int length) {
     revision = revision * 10 + payload[i] - '0';
   }
   if (revision == sentRevision && revision > acknowledged) {
+    const uint32_t now = millis();
     acknowledged = revision;
     Serial.printf("Inventory ACK %lu\n", static_cast<unsigned long>(acknowledged));
+    Serial.printf("TIMING t=%lu ms inventory ACK | revision=%lu first_send_to_ack=%lu "
+                  "latest_send_to_ack=%lu ms | attempts=%lu\n", (unsigned long)now,
+                  (unsigned long)acknowledged, (unsigned long)inventoryTiming.sinceFirst(now),
+                  (unsigned long)inventoryTiming.sinceLatest(now), (unsigned long)inventoryTiming.attempts);
   }
 }
 
@@ -220,6 +237,7 @@ bool publish(const RowState &state) {
 }
 
 void connectWiFi() {
+  timing::post(timing::Kind::Begin);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -247,16 +265,22 @@ void syncTask(void *) {
   mqtt.setSocketTimeout(selectedMode == RowMode::Test ? 5 : 2);
   mqtt.setCallback(receiveMessage);
   bool clockStarted = false;
+  bool clockReady = false;
+  bool reusedClock = false;
   bool radioStopped = false;
   uint32_t lastWifiRetry = millis();
+  uint32_t lastWaitLog = millis();
   uint32_t lastClockStart = 0;
   uint32_t lastConnect = millis() - RETRY_MS;
   uint32_t lastSend = 0;
   uint32_t attemptedRevision = 0;
   uint32_t lastModeReport = 0;
+  uint32_t connectAttempts = 0;
+  uint32_t lastConnectEnd = 0;
   SyncRequest pending;
 
   for (;;) {
+    timing::poll();
     if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
     if (drainFinished(pending)) {
       if (!radioStopped && !stopNetwork()) {
@@ -272,6 +296,7 @@ void syncTask(void *) {
       connectWiFi();
       radioStopped = false;
       clockStarted = false;
+      connectAttempts = 0;
       lastWifiRetry = millis();
       lastConnect = millis() - RETRY_MS;
     }
@@ -283,20 +308,47 @@ void syncTask(void *) {
       lastWifiRetry = now;
       if (!clockStarted || (selectedMode == RowMode::Running && epoch < EARLIEST_VALID_TIME &&
                             now - lastClockStart >= CLOCK_RETRY_MS)) {
+        if (!clockStarted) {
+          timing::clockStart = now;
+          clockReady = false;
+          reusedClock = epoch >= EARLIEST_VALID_TIME;
+        }
         if (clockStarted) Serial.println("AWS waiting for clock sync, retrying NTP");
         configTime(0, 0, "pool.ntp.org", "time.nist.gov");
         clockStarted = true;
         lastClockStart = now;
       }
       if (epoch >= EARLIEST_VALID_TIME) {
+        if (!clockReady) {
+          clockReady = true;
+          timing::clockWait = now - timing::clockStart;
+          Serial.printf("TIMING t=%lu ms clock %s | clock_wait=%lu ms\n", (unsigned long)now,
+                        reusedClock ? "already valid" : "became valid",
+                        (unsigned long)timing::clockWait);
+        }
         if (!mqtt.connected() && now - lastConnect >= RETRY_MS) {
-          if (mqtt.connect(ROW_ID)) {
+          const uint32_t start = millis();
+          if (connectAttempts) {
+            Serial.printf("TIMING t=%lu ms connection retry | since_previous=%lu ms\n",
+                          (unsigned long)start, (unsigned long)(start - lastConnectEnd));
+          }
+          tls.beginAttempt(millis());
+          const bool connected = mqtt.connect(ROW_ID);
+          lastConnectEnd = millis();
+          timing::poll();
+          tls.report(lastConnectEnd, ++connectAttempts, connected);
+          if (connected) {
             const char *topic = selectedMode == RowMode::Running ? ackTopic : detectionRequestTopic;
+            const uint32_t subscribing = millis();
             if (!mqtt.subscribe(topic, 1) ||
                 (selectedMode == RowMode::Running && !SHARED_PHOTO_ACK &&
                  !mqtt.subscribe(photoAckTopic, 1))) {
               Serial.println("AWS MQTT subscription failed, reconnecting");
               mqtt.disconnect();
+            } else {
+              const uint32_t subscribed = millis();
+              Serial.printf("TIMING t=%lu ms MQTT subscribe write=%lu ms\n",
+                            (unsigned long)subscribed, (unsigned long)(subscribed - subscribing));
             }
             lastModeReport = now - MODE_REPORT_MS;
           } else if (selectedMode == RowMode::Running) {
@@ -316,7 +368,16 @@ void syncTask(void *) {
               (state.revision != attemptedRevision || millis() - lastSend >= RETRY_MS)) {
             attemptedRevision = state.revision;
             Serial.printf("Inventory attempt | revision %lu\n", static_cast<unsigned long>(state.revision));
-            if (publish(state)) {
+            const uint32_t sendAt = millis();
+            const bool sent = publish(state);
+            Serial.printf("TIMING t=%lu ms inventory send | revision=%lu queued_at=%lu "
+                          "queue_to_send=%lu write=%lu ms | %s\n", (unsigned long)sendAt,
+                          (unsigned long)state.revision, (unsigned long)pending.queuedAt,
+                          (unsigned long)(sendAt - pending.queuedAt),
+                          (unsigned long)(millis() - sendAt), sent ? "sent" : "failed");
+            if (sent) {
+              if (sentRevision != state.revision) inventoryTiming = {};
+              inventoryTiming.sent(sendAt);
               sentRevision = state.revision;
             } else {
               Serial.println("Inventory write failed, reconnecting");
@@ -325,10 +386,19 @@ void syncTask(void *) {
             lastSend = millis();
           }
         }
+      } else if (now - lastWaitLog >= 5000) {
+        Serial.printf("TIMING t=%lu ms waiting for clock | elapsed=%lu ms\n",
+                      (unsigned long)now, (unsigned long)(now - timing::clockStart));
+        lastWaitLog = now;
       }
     } else {
       if (mqtt.connected()) tls.stop();
       clockStarted = false;
+      if (now - lastWaitLog >= 5000) {
+        Serial.printf("TIMING t=%lu ms waiting for %s | Wi-Fi status=%d\n",
+                      (unsigned long)now, timing::link.hasLink ? "IP" : "Wi-Fi", int(wifiStatus));
+        lastWaitLog = now;
+      }
       // Some station failures do not trigger the Arduino auto-reconnect path.
       // Give DHCP extra time after association. Recover if no address arrives.
       const uint32_t wait = wifiStatus == WL_IDLE_STATUS ? 2 * WIFI_RETRY_MS : WIFI_RETRY_MS;
@@ -355,6 +425,7 @@ void syncTask(void *) {
 
 void startRowNetwork() {
   if (wifiStarted) return;
+  timing::install();
   connectWiFi();
   wifiStarted = true;
 }
@@ -403,6 +474,7 @@ bool startRowSync(RowMode mode, bool cameraReady) {
 void offerSnapshot(const RowState &state) {
   if (!pendingQueue || state.revision <= latest.state.revision) return;
   latest.state = state;
+  latest.queuedAt = millis();
   latest.sleepId = 0;
   xQueueOverwrite(pendingQueue, &latest);
 }
