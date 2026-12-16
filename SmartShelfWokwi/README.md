@@ -1,21 +1,23 @@
 # SmartShelf Wokwi simulation
 
-Simulate one shelf row with a XIAO ESP32-S3, an HX711 load cell, and Register and Reset buttons. The build uses the SmartShelfRow sketch with simulated camera observations and AWS sync disabled. [Row firmware and hardware setup](../SmartShelfRow/README.md)
+Simulate one shelf row with a XIAO ESP32-S3, an HX711 load cell, and Register and Reset buttons. The Wokwi sketch uses the shared row workflow with simulated camera observations and runs offline. [Row firmware and hardware setup](../SmartShelfRow/README.md)
 
 The circuit uses Wokwi’s 5 kg load-cell model for the 0–400 g walkthrough. [Simulation circuit](diagram.json) · [Original ESP32 load-cell project](https://wokwi.com/projects/376345342186724353) · [Wokwi HX711 reference](https://docs.wokwi.com/parts/wokwi-hx711)
 
 ## 1. Build the firmware
 
-Use Arduino CLI with **esp32 by Espressif Systems 4.0.0** and **HX711 Arduino Library** by Bogdan Necula installed. Use the CLI from the same environment as your installed board package and library. For a Windows Arduino IDE installation, the bundled CLI is usually at `C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe`.
+Use Python 3 and Arduino CLI with **esp32 by Espressif Systems 4.0.0** installed. The build uses the bundled HX711 Arduino Library 0.7.5.
 
 Run this from the repository root.
 
 ```sh
 cd SmartShelfWokwi
-arduino-cli compile --fqbn "esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default" --build-property "compiler.cpp.extra_flags=-DSMARTSHELF_BENCH=1 -DSMARTSHELF_SIMULATION=1" --export-binaries=false --build-path build ../SmartShelfRow
+python3 build.py
 ```
 
-The command writes `SmartShelfRow.ino.merged.bin` and `SmartShelfRow.ino.elf` to `SmartShelfWokwi/build/`. Wokwi loads them through the project configuration. Run the build again after changing the firmware. [wokwi.toml](wokwi.toml)
+On Windows, use `py build.py`. If you use the CLI bundled with Arduino IDE, pass its path with `--arduino-cli` and your Arduino IDE configuration path with `--config-file`. The executable is usually at `C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe` and the configuration file is at `%USERPROFILE%\.arduinoIDE\arduino-cli.yaml`. Use `/mnt/c/...` paths when running the Windows CLI from WSL.
+
+The script stages the shared row code and the Wokwi-specific vision and offline sync code in a temporary folder. It writes `SmartShelfWokwi.ino.merged.bin` and `SmartShelfWokwi.ino.elf` to `build/` for Wokwi. Run it again after changing the row firmware. [wokwi.toml](wokwi.toml)
 
 ## 2. Start the simulator and connect Serial Monitor
 
@@ -25,7 +27,7 @@ The command writes `SmartShelfRow.ino.merged.bin` and `SmartShelfRow.ino.elf` to
 
 ## 3. Calibrate and test inventory
 
-The [same four serial modes](../SmartShelfRow/README.md#4-choose-a-mode-in-serial-monitor) are available in the simulator. Start with `mode b`, then calibrate and send `start`. The `vision` command only updates the simulated scene. A reads it periodically, B and C read it on a stable weight change or registration, and D ignores it. **C stays awake in Wokwi** to test the event logic. Use a physical board to evaluate deep sleep, ULP wake and power consumption.
+Wokwi boots directly into Running. The [same four serial modes](../SmartShelfRow/README.md#4-choose-a-mode-in-serial-monitor) are available in the simulator. Start with `mode b`, then calibrate and send `start`. The `vision` command only updates the simulated scene. A reads it periodically, B and C read it on a stable weight change or registration, and D ignores it. **C stays awake in Wokwi** to test the event logic. Use a physical board to evaluate deep sleep, ULP wake and power consumption.
 
 1. Set the simulated load to **0 kg** and press **Reset**. Send `t` in Serial Monitor and wait for `Tare sampled`.
 2. Set the load to **0.2 kg** and send `c 200`. Wait for `Calibration saved`.

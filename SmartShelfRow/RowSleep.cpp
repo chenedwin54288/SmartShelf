@@ -1,7 +1,6 @@
 #include "RowSleep.h"
 #include "RowUlp.h"
 
-#if !defined(SMARTSHELF_SIMULATION)
 #include <Arduino.h>
 #include <cmath>
 #include "driver/rtc_io.h"
@@ -61,7 +60,14 @@ void sleepUntilChange(const RowController &row, int32_t offset, float countsPerG
   esp_sleep_disable_ext1_wakeup_io(BUTTON_MASK);
   releasePins();
 }
-#else
-RowWake takeRowWake(RowController &) { return RowWake::Cold; }
-void sleepUntilChange(const RowController &, int32_t, float) {}
-#endif
+
+void printRowSleepStatus(RowWake wake, float baselineGrams, int32_t offset, float countsPerGram) {
+  if (wake == RowWake::Weight && std::isfinite(countsPerGram) && fabsf(countsPerGram) >= 0.001f) {
+    const int32_t raw = rowUlpTriggerRaw();
+    Serial.printf("ULP weight wake | baseline %.2f g | trigger %.2f g | raw %ld\n",
+                  baselineGrams, (raw - offset) / countsPerGram, static_cast<long>(raw));
+  } else if (wake == RowWake::SensorFault) {
+    Serial.println("ULP sensor fault wake");
+  }
+  Serial.println("C sleeps when assigned and stable. Press Register to wake and pause.");
+}

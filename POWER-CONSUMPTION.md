@@ -1,6 +1,6 @@
 # SmartShelf · Four power consumption modes
 
-One [Arduino sketch](SmartShelfRow/SmartShelfRow.ino) runs all four modes on a **Seeed XIAO ESP32-S3 Sense**. Each shelf row holds zero, one or two units of one registered product. Upload once, then choose a mode in Serial Monitor.
+One [Arduino sketch](SmartShelfRow/SmartShelfRow.ino) runs all four modes on a **Seeed XIAO ESP32-S3 Sense**. Each shelf row holds zero, one or two units of one registered product. Upload once, choose `run-mode` at the [startup prompt](SmartShelfRow/README.md#choose-a-mode-on-startup), then select an experiment in Serial Monitor. The separate `test-mode` boot option enables manual camera checks on the dashboard and suspends inventory work.
 
 | Command | What decides the count | Camera | HX711 | Main CPU |
 | --- | --- | --- | --- | --- |
@@ -33,8 +33,8 @@ The XIAO Sense camera connects through its expansion board. Connect a 3.3 V-comp
 
 1. In Arduino IDE's Boards Manager, install **esp32 by Espressif Systems 4.0.0**. If needed, add `https://espressif.github.io/arduino-esp32/package_esp32_index.json` in the additional board manager URLs.
 2. Choose **Sketch → Include Library → Add .ZIP Library…** for [HX711 0.7.5](libraries/HX711_Arduino_Library-0.7.5.zip) and the [SmartShelf Edge Impulse model 1.0.1](SmartShelfTrainedModel/ei-smartshelf-1.zip). Add [PubSubClient 2.8](libraries/PubSubClient-2.8.zip) for AWS. Skip libraries already installed at those versions.
-3. Open [SmartShelfRow.ino](SmartShelfRow/SmartShelfRow.ino). Select **XIAO_ESP32S3**, the board's USB port, **OPI PSRAM**, **USB CDC On Boot → Enabled**, and **USB Mode → Hardware CDC and JTAG**. Leave `SMARTSHELF_BENCH` at its default of 0. Click **Upload**.
-4. Open Serial Monitor at **115200 baud** with **New Line**. Send `status`. New boards default to B. The source package runs locally without Wi-Fi until you supply the optional device configuration.
+3. Open [SmartShelfRow.ino](SmartShelfRow/SmartShelfRow.ino). Select **XIAO_ESP32S3**, the board's USB port, **OPI PSRAM**, **USB CDC On Boot → Enabled**, and **USB Mode → Hardware CDC and JTAG**. Click **Upload**.
+4. Open Serial Monitor at **115200 baud** with **New Line**. At cold boot, send `run-mode` when prompted or wait for the 30-second timeout after the initial Wi-Fi wait (up to 10 seconds). Then send `status`. New boards default to B. Wakes from deep sleep bypass the menu. The source package runs locally without Wi-Fi until you supply the optional device configuration.
 
 For a command-line build on macOS or Linux, install Arduino CLI, the same ESP32 core and `unzip`. Run these commands from the directory containing this guide. The build helper extracts the bundled libraries into a temporary directory and leaves the board untouched.
 
@@ -80,7 +80,7 @@ RowStrategy
     └── WeightOnly              D
 ```
 
-[RowStrategy.cpp](SmartShelfRow/RowStrategy.cpp) creates one static instance per mode. For example, `mode c` passes through `handleCommand()`, `parseMode()` and `selectMode()`. The [controller](SmartShelfRow/RowController.cpp) swaps its strategy pointer via `strategyFor()`. The [sketch](SmartShelfRow/SmartShelfRow.ino) applies the hardware settings and waits for `start`.
+[RowStrategy.cpp](SmartShelfRow/RowStrategy.cpp) creates one static instance per mode. For example, `mode c` passes through `handleCommand()`, `parseMode()` and `selectMode()`. The [controller](SmartShelfRow/RowController.cpp) swaps its strategy pointer via `strategyFor()`. The [row application](SmartShelfRow/RowApp.cpp) applies the hardware settings and waits for `start`.
 
 The controller owns registration, stability, retries and the [inventory state](SmartShelfRow/RowTypes.h). A capture gets a token. Reset, stopping, a mode switch or significant scale movement invalidates an outstanding result. This keeps an old frame from changing the row after a new operation begins.
 
@@ -121,7 +121,7 @@ The sketch puts the camera in software standby. The controller calls `processWei
 
 ## Repeat the experiment
 
-For each mode, select it, send `start` and begin with a confirmed empty, assigned shelf. Let C enter sleep before measuring idle power. Use the same products, placement, network configuration and time window for every run.
+For each mode, select it, send `start` and begin with a confirmed empty, assigned shelf. Exclude the startup prompt and any Wi-Fi setup from the measurement window. Let C enter sleep before measuring idle power. Use the same products, placement, network configuration and time window for every run.
 
 | Elapsed time | Action |
 | --- | --- |
@@ -171,7 +171,7 @@ Both wakes initially reported camera standby. Placement used two automatic camer
 
 ## Optional AWS sync
 
-**Deploy the [updated AWS stack](cloud/README.md#row-photos-and-retention) before flashing with AWS enabled.** The firmware can now publish the same JPEG used for inference to `smartshelf/<row-id>/photos`. The dashboard shows the latest photo and a **Last 24 hours** history for each row. See [photo selection by mode](SmartShelfRow/README.md#6-open-the-aws-dashboard).
+**Deploy the [updated AWS stack](cloud/README.md#row-photos-and-retention) before flashing with AWS enabled.** The [manual detection protocol](cloud/README.md#manual-detection-protocol) also requires the updated IoT policy. In Running, the firmware can publish the same JPEG used for inference to `smartshelf/<row-id>/photos`. The dashboard shows the latest photo and a **Last 24 hours** history for each row. See [photo selection by mode](SmartShelfRow/README.md#6-open-the-aws-dashboard).
 
 The 30-second photo interval selects existing checks. B and C remain event-triggered, and D sends no pictures. C retains photo timing across wakes and gives a queued photo the existing network grace period before sleeping. Photo delivery is best effort. Use the same AWS settings for every trial and record whether photo uploads were enabled when comparing energy use.
 

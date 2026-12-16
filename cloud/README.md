@@ -109,7 +109,9 @@ aws cloudformation describe-stacks --stack-name smartshelf --region eu-north-1 \
   --query 'Stacks[0].Outputs[?OutputKey==`DashboardUrl`].OutputValue | [0]' --output text
 ```
 
-Sign in as `viewer` and enter the password you set as `DashboardPassword`. The page refreshes every 30 seconds. Open **Last 24 hours** on a row card to select an older image, see its capture time, and read the reason for the upload.
+Sign in as `viewer` and enter the password you set as `DashboardPassword`. The **Running** view refreshes every 30 seconds. Open **Last 24 hours** on a row card to see its capture history.
+
+For a manual camera check, cold boot a board and send `test-mode` at its Serial prompt. Open **Test**, select the board’s row, and click **Detect once** when its camera is ready. The dashboard draws FOMO detections over the JPEG from that request. It shows the confidence for each detection and the model’s inference time. Earlier Test captures are available under **Last 24 hours**. The dashboard tabs only change what you see in the browser. Use the board’s startup menu to resume Running. [Firmware startup guide](../SmartShelfRow/README.md#choose-a-mode-on-startup)
 
 ## How the AWS stack works
 
@@ -159,7 +161,21 @@ Deploy the updated stack before flashing photo-enabled firmware so the Thing pol
 
 Both routes use the dashboard’s `viewer` login. A capture expires 24 hours after the ESP32 took it. The API stops serving it at expiry, even if the scheduled deletion has yet to run. A cleanup Lambda runs every minute to delete expired records and retries pending deletions in later runs. DynamoDB TTL provides a fallback. [EventBridge Scheduler in AWS SAM](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/using-eventbridge-scheduler.html), [DynamoDB TTL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html)
 
-To verify a deployed row, register a product in mode B, start monitoring and remove it. Let the scale settle for the first weight-triggered check. Compare the image and capture time with the physical shelf. Trigger a wrong-product alert and open the matching entry in **Last 24 hours**. Save a capture’s key for the retention check and verify that its image route returns `404` at expiry and the scheduled cleanup removes the DynamoDB record.
+To verify a deployed row, select `run-mode` at cold boot, register a product in mode B, start monitoring and remove it. Let the scale settle for the first weight-triggered check. Compare the image and capture time with the physical shelf. Trigger a wrong-product alert and open the matching entry in **Last 24 hours**. Save a capture’s key for the retention check and verify that its image route returns `404` at expiry and the scheduled cleanup removes the DynamoDB record.
+
+### Manual detection protocol
+
+The board uses the same MQTT connection and device certificate for Test. Deploy the AWS update before flashing the firmware so the IoT policy for each row includes the additional topics.
+
+| MQTT topic | Purpose |
+| --- | --- |
+| `smartshelf/<row_id>/mode` | The board reports its boot ID, mode, and Test camera readiness after connecting and every 30 seconds. A report expires from the dashboard’s online view after 75 seconds. The timer runs only while connected. A sleeping C row can appear offline until its next wake. |
+| `smartshelf/<row_id>/detect/request` | The Dashboard Lambda sends a request to the selected row at QoS 1. The JSON includes its boot ID, a unique request ID, a sequence number, and a 30-second deadline. |
+| `smartshelf/<row_id>/detect/result` | The board sends metadata and the JPEG from the same frame used by the model. Metadata includes the model dimensions, boxes, confidence scores, and inference time. |
+
+The authenticated dashboard starts a request with `POST /rows/{row_id}/tests` and checks progress with `GET /rows/{row_id}/tests/{request_id}`. DynamoDB admits one outstanding request per row. The firmware rejects stale and duplicate commands. The detection Lambda saves the completed request and its photo together. Test photos use the same 24-hour cutoff and cleanup as Running photos, and the photo routes use `?kind=test` to read their separate history. The Test path has no inventory writes.
+
+For a pilot, run one board in Test mode and capture a frame with products in both positions. Compare the image, boxes, and scores, then check that its confirmed count and last inventory update are unchanged. Reboot into Running, verify the saved assignment, and check that the dashboard disables Detect once on that board.
 
 ### Email alerts and dashboard reads
 

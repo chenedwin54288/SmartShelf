@@ -2,7 +2,13 @@
 
 [Four-mode implementation, power experiment and hardware observations](../POWER-CONSUMPTION.md)
 
-Each row uses a XIAO ESP32-S3 Sense, an HX711 amplifier with a 10 kg load cell, and two buttons. The default build uses the trained SmartShelf camera model. For the simulator build, serial commands, and test walkthrough, see the [Wokwi guide](../SmartShelfWokwi/README.md).
+Each row uses a XIAO ESP32-S3 Sense, an HX711 amplifier with a 10 kg load cell, and two buttons. The firmware uses the trained SmartShelf camera model. For the simulator build, serial commands, and test walkthrough, see the [Wokwi guide](../SmartShelfWokwi/README.md).
+
+## Code map
+
+- The sketch chooses Running or Test on a cold boot. The row application handles buttons, calibration, and storage in Running mode. [SmartShelfRow.ino](SmartShelfRow.ino), [RowMode.cpp](RowMode.cpp), [RowApp.cpp](RowApp.cpp)
+- In Running, the controller applies the selected A–D strategy. Mode C monitors the HX711 during deep sleep. [RowController.cpp](RowController.cpp), [RowStrategy.cpp](RowStrategy.cpp), [RowSleep.cpp](RowSleep.cpp), [RowUlp.cpp](RowUlp.cpp)
+- The camera worker serves Running modes A–C and manual Test requests. The photo code selects Running photos, the detection code formats Test results, and the sync worker handles AWS MQTT for the selected mode. [RowVision.cpp](RowVision.cpp), [RowPhoto.cpp](RowPhoto.cpp), [RowDetection.cpp](RowDetection.cpp), [RowSync.cpp](RowSync.cpp)
 
 ## 1. Install the Arduino tools
 
@@ -28,16 +34,25 @@ Connect the load cell to the HX711 excitation and signal terminals using the loa
 
 ## 3. Upload and calibrate
 
-1. Open [SmartShelfRow.ino](SmartShelfRow.ino). For real camera testing, keep `SMARTSHELF_BENCH` at `0` in [RowVision.h](RowVision.h). Set it to `1` if you want to use the Serial Monitor `vision` commands.
+1. Open [SmartShelfRow.ino](SmartShelfRow.ino) in Arduino IDE.
 2. Plug the board in with a USB data cable. In **Tools**, select **XIAO_ESP32S3**, choose its serial port, set **PSRAM** to **OPI PSRAM**, set **USB Mode** to **Hardware CDC and JTAG**, and set **USB CDC On Boot** to **Enabled**. Click **Upload**.
-3. Open Arduino **Serial Monitor** at **115200 baud**. Select **New Line** as the line ending. If the row already has a product assignment from an earlier test, press **Reset** before calibrating.
+3. Open Arduino **Serial Monitor** at **115200 baud**. Select **New Line** as the line ending. When prompted, send `run-mode`. Send `mode b` to enable the scale and pause monitoring. If the scale is already calibrated, keep the assignment and skip steps 4–6. Recalibration requires an unassigned row. Send `reset` only if you intend to clear the current product, unit mass and count.
 4. With the platform empty and still, send `t`. Wait for `Tare sampled`.
 5. Put a known reference mass on the platform and send its weight in grams. For a **200 g** reference, send `c 200`. Wait for `Calibration saved`.
 6. Try the reference mass at both product positions and compare the readings. Remove it and check for a reading near **0 g**. Calibration is saved across restarts and inventory resets.
 
+### Choose a mode on startup
+
+After a cold boot, the board waits up to 10 seconds for Wi-Fi. The Serial Monitor prompt reads `Enter test-mode or run-mode within 30 seconds. Default: run-mode.`
+
+- **Running** — send `run-mode` or let the 30-second prompt expire. The board restores the saved A–D mode, product assignment and calibration. Monitoring works offline. C starts paused after a cold boot. ULP and button wakes from deep sleep skip the startup menu.
+- **Test** — send `test-mode` to enable manual camera checks from the [AWS dashboard](#6-open-the-aws-dashboard). This boot skips weighing, registration, inventory resets and automatic checks. A manual camera request leaves the saved inventory and A–D selection intact.
+
+To switch between Running and Test, reboot the board and reopen Serial Monitor if necessary. While the board is prompting, wait for Running to start before sending `mode a` through `mode d` or `status`. Wokwi goes straight to the simulated stock workflow.
+
 ## 4. Choose a mode in Serial Monitor
 
-One upload includes all four [strategies](RowStrategy.cpp). Send one command per line at **115200 baud** with **New Line** selected. A new board starts in **B**. Sending a mode command saves the choice, pauses monitoring and preserves the calibration and product assignment. Send `start` when ready.
+One upload includes all four [strategies](RowStrategy.cpp). In Running, send one command per line at **115200 baud** with **New Line** selected. A new board starts in **B**. Sending a mode command saves the choice, pauses monitoring and preserves the calibration and product assignment. Send `start` when ready.
 
 | Command | Mode | HX711 | Camera and AI | Processor and Wi-Fi with AWS enabled |
 | --- | --- | --- | --- | --- |
@@ -73,7 +88,7 @@ C stays awake while unassigned, paused, awaiting a fresh stable weight or saving
 
 On a weight wake, `status` shows the baseline, the final ULP reading in grams and its raw HX711 value. The ESP32 checks fresh samples for another second before starting the camera. If the change has already disappeared, the camera stays in standby. The baseline includes the measured mass of a misplaced item even when the confirmed count is zero. A genuine change typically needs at least two seconds of steady weight before a camera check.
 
-[USB disconnects during deep sleep](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/usb-serial-jtag-console.html#deep-sleep). The firmware expects **Register** on D3 to wake and pause, and **Reset** on D4 to clear the assignment. **Verify the wiring first.** On the demo shelf, the button identified as Register produced `Row reset`. Until the cause is resolved, power-cycle that board once C is asleep, reopen Serial Monitor and send `status` or choose a new mode. After a power cycle, C starts paused and the other modes resume monitoring when their assignment is usable. On an ordinary scale wake C resumes automatically. A setup failure leaves C paused for inspection.
+[USB disconnects during deep sleep](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/usb-serial-jtag-console.html#deep-sleep). The firmware expects **Register** on D3 to wake and pause, and **Reset** on D4 to clear the assignment. **Verify the wiring first.** On the demo shelf, the button identified as Register produced `Row reset`. Until the cause is resolved, power-cycle that board once C is asleep, reopen Serial Monitor, choose `run-mode` at the prompt and then send `status` or choose a new mode. After a power cycle, C starts paused and the other modes resume monitoring when their assignment is usable. On an ordinary scale wake C resumes automatically. A setup failure leaves C paused for inspection.
 
 ## 5. Test Register and Reset
 
@@ -84,7 +99,7 @@ On a weight wake, `status` shows the baseline, the final ULP reading in grams an
 3. Add a second unit of the same product and check that the count reaches two. Remove them one at a time and check that it falls to one, then zero. At zero, the row keeps its product assignment.
 4. Try a different trained product in the assigned row and check for `misplaced`. Start from a confirmed empty row. Send `reset` before registering a different product.
 
-Check the AWS dashboard for photos from the row’s stock checks. To inspect detection boxes and confidence scores, use **Detect once** in the standalone [CameraWebServer sketch](../CameraWebServer/README.md).
+Check the AWS dashboard for photos from the row’s stock checks. For detection boxes and confidence scores, reboot into `test-mode` and use the dashboard’s **Test** view.
 
 ### Weight thresholds
 
@@ -104,7 +119,11 @@ Open the dashboard in your browser and sign in as `viewer` with the `DashboardPa
 
 The page shows each row’s assigned product, confirmed count, alert, last cloud update, and latest photo. Open **Last 24 hours** to select an earlier capture. Each entry shows when the device took it and why. If a camera error leaves an entry without an image, the row can still show an earlier photo with its original capture time.
 
-**Deploy the [updated AWS stack](../cloud/README.md#row-photos-and-retention) before flashing a board that has AWS credentials.** The device needs permission to publish to its own photo topic. The dashboard refreshes every 30 seconds.
+**Deploy the [updated AWS stack](../cloud/README.md#manual-detection-protocol) before flashing a board with AWS credentials.** The device policy must allow the [photo topic](../cloud/README.md#row-photos-and-retention), mode reports and the Test request and result topics. The Running view refreshes every 30 seconds.
+
+To check the model, boot the board in Test mode, open **Test** on the dashboard, and select its row. When the dashboard says **Camera ready**, click **Detect once**. The returned image shows the FOMO boxes, confidence scores, and inference time. Test captures appear in their own **Last 24 hours** history.
+
+### Photo selection in Running
 
 The physical camera shares the JPEG it already used for inference after clock synchronization. The first completed verification qualifies, then the next existing verification at least 30 seconds later. A new misplaced, review, low-stock or camera-error event can qualify sooner. One frame can carry multiple reasons. A discarded frame or a first attempt awaiting a retry never creates a history entry.
 
@@ -116,11 +135,17 @@ For a quick check in B, start with an assigned empty row and place a different t
 
 ## Fusion state machine
 
+This diagram follows a cold boot into Test or the default B strategy in Running. C also has a sleep and wake path [described above](#waking-c-and-changing-modes).
+
 ```mermaid
 stateDiagram-v2
     [*] --> Boot
-    Boot --> Unassigned: No saved assignment
-    Boot --> Monitoring: Restore saved assignment
+    Boot --> ModeMenu: Wi-Fi connects or 10 seconds elapse
+    ModeMenu --> Unassigned: Running selected or 30-second timeout, no saved assignment
+    ModeMenu --> Monitoring: Running selected or 30-second timeout, restore saved assignment
+    ModeMenu --> TestReady: Enter test-mode and start camera
+    TestReady --> TestCapture: Receive Detect once request for this boot
+    TestCapture --> TestReady: Return image and FOMO results or an error
 
     Unassigned --> Registering: Press Register with a fresh weight reading
     Registering --> Monitoring: Detect exactly one item weighing at least 20 g
@@ -141,7 +166,7 @@ stateDiagram-v2
 
 1. Deploy the backend using the [AWS stack guide](../cloud/README.md). For each device, attach its active certificate to its matching IoT Thing (`row-1`, `row-2`, or `row-3`) and attach the policy named in the stack’s `RowPolicyName` output.
 2. Set up a local `secrets.h` using [secrets.example.h](secrets.example.h). Set `WIFI_SSID` and `WIFI_PASSWORD` to your **physical 2.4 GHz network**. Set `ROW_ID` to the Thing name and `AWS_IOT_ENDPOINT` to the endpoint hostname. Copy in `AmazonRootCA1.pem`, the device certificate, and the matching private key, including their PEM markers. Keep `secrets.h` local.
-3. Upload the sketch. Use camera mode for real shelf observations or bench mode to exercise the AWS connection with `vision` commands.
+3. Upload the sketch and use the real camera and shelf items to exercise the AWS connection.
 4. In the AWS IoT MQTT test client, subscribe to `smartshelf/row-1/#`, substituting your row ID. Press Reset or register a product. The device sends the snapshot on `/events` over MQTT/TLS port `8883`. The backend replies with its revision on `/ack`. Check the dashboard for the resulting state. [AWS MQTT test client guide](https://docs.aws.amazon.com/iot/latest/developerguide/view-mqtt-messages.html)
 
 A build without `secrets.h` runs the local workflow. With AWS enabled, the device saves the latest snapshot and retries it while awake. In C the sync worker waits for acknowledgement or a six-second grace period before shutting down Wi-Fi. A connection already in progress may extend this time. The next wake offers the latest saved state again. There is no periodic network wake.

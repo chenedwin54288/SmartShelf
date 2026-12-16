@@ -27,10 +27,12 @@ def valid_photo_key(value):
     return isinstance(value, str) and PHOTO_KEY.fullmatch(value) is not None
 
 
-def photo_from_event(event, now):
-    row_id = event.get("source_row")
-    payload = event.get("payload")
-    if row_id not in ROW_IDS or not isinstance(payload, str) or len(payload) > MAX_ENCODED_BYTES:
+def test_photo_partition(row_id):
+    return f"test#{row_id}"
+
+
+def unpack_photo(payload):
+    if not isinstance(payload, str) or len(payload) > MAX_ENCODED_BYTES:
         return None
 
     try:
@@ -43,32 +45,42 @@ def photo_from_event(event, now):
 
     if not isinstance(metadata, dict) or type(metadata.get("schema_version")) is not int:
         return None
+    if metadata["schema_version"] != 1 or type(metadata.get("jpeg_bytes")) is not int:
+        return None
+    if metadata["jpeg_bytes"] != len(jpeg):
+        return None
+    if jpeg and not (jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")):
+        return None
+    return metadata, jpeg
+
+
+def valid_capture_time(captured_at, now):
+    return (type(captured_at) is int and 0 < captured_at <= 0xFFFFFFFF
+            and now - RETENTION_SECONDS < captured_at <= now + MAX_CLOCK_LEAD_SECONDS)
+
+
+def photo_from_event(event, now):
+    row_id = event.get("source_row")
+    parsed = unpack_photo(event.get("payload"))
+    if row_id not in ROW_IDS or parsed is None:
+        return None
+    metadata, jpeg = parsed
     capture_id = metadata.get("capture_id")
     captured_at = metadata.get("captured_at")
     revision = metadata.get("revision")
     reasons = metadata.get("reasons")
     alert = metadata.get("alert")
     error = metadata.get("error")
-    jpeg_bytes = metadata.get("jpeg_bytes")
     if (
-        metadata["schema_version"] != 1
-        or not isinstance(capture_id, str) or not CAPTURE_ID.fullmatch(capture_id)
-        or type(captured_at) is not int or not 0 < captured_at <= 0xFFFFFFFF
-        or captured_at > now + MAX_CLOCK_LEAD_SECONDS
-        or now >= captured_at + RETENTION_SECONDS
+        not isinstance(capture_id, str) or not CAPTURE_ID.fullmatch(capture_id)
+        or not valid_capture_time(captured_at, now)
         or type(revision) is not int or not 0 <= revision <= 0xFFFFFFFF
         or not isinstance(reasons, list) or not 1 <= len(reasons) <= len(REASONS)
         or any(reason not in REASONS for reason in reasons) or len(set(reasons)) != len(reasons)
         or alert not in ALERTS or (error is not None and error not in ERRORS)
-        or type(jpeg_bytes) is not int or jpeg_bytes != len(jpeg)
+        or (not jpeg and error is None)
     ):
         return None
-    if jpeg:
-        if not jpeg.startswith(b"\xff\xd8") or not jpeg.endswith(b"\xff\xd9"):
-            return None
-    elif error is None:
-        return None
-
     photo = {
         "row_id": row_id,
         "photo_key": f"{captured_at:010d}-{capture_id}",
@@ -76,7 +88,7 @@ def photo_from_event(event, now):
         "expires_at": captured_at + RETENTION_SECONDS,
         "revision": revision,
         "alert": alert,
-        "jpeg_bytes": jpeg_bytes,
+        "jpeg_bytes": len(jpeg),
     }
     item = encode(photo)
     item["reasons"] = {"L": [{"S": reason} for reason in reasons]}
@@ -108,35 +120,53 @@ def expired_key(now):
     return f"{now - RETENTION_SECONDS:010d}-" + "f" * 32
 
 
-def list_photos(db, table, row_id, now, cursor=None):
+def history_projection(detection):
+    fields = (*HISTORY_FIELDS, "overlay") if detection else HISTORY_FIELDS
+    return {
+        "ProjectionExpression": ", ".join(f"#{field}" for field in fields),
+        "ExpressionAttributeNames": {f"#{field}": field for field in fields},
+    }
+
+
+def history_entry(item, detection):
+    entry = decode({key: value for key, value in item.items() if key != "reasons"})
+    entry["reasons"] = [reason["S"] for reason in item["reasons"]["L"]]
+    entry["has_image"] = entry.pop("jpeg_bytes") > 0
+    if detection:
+        entry["overlay"] = json.loads(entry["overlay"])
+    return entry
+
+
+def list_photos(db, table, row_id, now, cursor=None, *, detection=False):
     cutoff = expired_key(now)
     if cursor is not None and cursor <= cutoff:
         return [], None
 
+    partition = test_photo_partition(row_id) if detection else row_id
     query = {
         "TableName": table,
         "KeyConditionExpression": "row_id = :row AND photo_key > :cutoff",
-        "ExpressionAttributeValues": encode({":row": row_id, ":cutoff": cutoff}),
-        "ProjectionExpression": ", ".join(f"#{field}" for field in HISTORY_FIELDS),
-        "ExpressionAttributeNames": {f"#{field}": field for field in HISTORY_FIELDS},
+        "ExpressionAttributeValues": encode({":row": partition, ":cutoff": cutoff}),
+        **history_projection(detection),
         "ScanIndexForward": False,
         "ConsistentRead": True,
         "Limit": HISTORY_PAGE_SIZE,
     }
     if cursor is not None:
-        query["ExclusiveStartKey"] = encode({"row_id": row_id, "photo_key": cursor})
+        query["ExclusiveStartKey"] = encode({"row_id": partition, "photo_key": cursor})
     page = db.query(**query)
 
-    entries = []
-    for item in page["Items"]:
-        entry = decode({key: value for key, value in item.items() if key != "reasons"})
-        if entry["expires_at"] <= now:
-            continue
-        entry["reasons"] = [reason["S"] for reason in item["reasons"]["L"]]
-        entry["has_image"] = entry.pop("jpeg_bytes") > 0
-        entries.append(entry)
+    entries = [history_entry(item, detection) for item in page["Items"] if int(item["expires_at"]["N"]) > now]
     last_key = page.get("LastEvaluatedKey")
     return entries, last_key["photo_key"]["S"] if last_key else None
+
+
+def get_test_photo(db, table, row_id, photo_key, now):
+    if photo_key <= expired_key(now):
+        return None
+    item = db.get_item(TableName=table, Key=encode({"row_id": test_photo_partition(row_id), "photo_key": photo_key}),
+                       ConsistentRead=True, **history_projection(True)).get("Item")
+    return history_entry(item, True) if item and int(item["expires_at"]["N"]) > now else None
 
 
 def get_image(db, table, row_id, photo_key, now):
@@ -168,7 +198,7 @@ def purge(_event, _context):
     db = aws_client("dynamodb")
     table = os.environ["PHOTO_TABLE"]
     cutoff = expired_key(int(time()))
-    for row_id in ROW_IDS:
+    for row_id in (*ROW_IDS, *(test_photo_partition(row_id) for row_id in ROW_IDS)):
         for _ in range(DELETE_BATCHES_PER_ROW):
             keys = db.query(
                 TableName=table,

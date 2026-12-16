@@ -150,16 +150,20 @@ class PhotoCleanupTests(unittest.TestCase):
         db = Mock()
         key = inventory.encode({"row_id": "row-1", "photo_key": f"{NOW - 86400:010d}-{CAPTURE_ID}"})
         delete = {"fixture-photos": [{"DeleteRequest": {"Key": key}}]}
-        db.query.side_effect = [{"Items": [key]}, {"Items": []}, {"Items": []}, {"Items": []}]
-        db.batch_write_item.side_effect = [{"UnprocessedItems": delete}, {}]
+        test_key = {**key, "row_id": {"S": "test#row-1"}}
+        test_delete = {"fixture-photos": [{"DeleteRequest": {"Key": test_key}}]}
+        db.query.side_effect = [{"Items": [key]}, {"Items": []}, {"Items": []}, {"Items": []},
+                                {"Items": [test_key]}, {"Items": []}, {"Items": []}, {"Items": []}]
+        db.batch_write_item.side_effect = [{"UnprocessedItems": delete}, {}, {}]
         with patch.object(photos, "aws_client", return_value=db), patch.object(photos, "time", return_value=NOW):
             with patch.dict(os.environ, {"PHOTO_TABLE": "fixture-photos"}), patch.object(photos, "sleep") as backoff:
                 photos.purge(None, None)
         backoff.assert_called_once_with(0.05)
-        self.assertEqual([call.kwargs["RequestItems"] for call in db.batch_write_item.call_args_list], [delete, delete])
+        self.assertEqual([call.kwargs["RequestItems"] for call in db.batch_write_item.call_args_list],
+                         [delete, delete, test_delete])
         queries = [call.kwargs for call in db.query.call_args_list]
         self.assertEqual([query["ExpressionAttributeValues"][":row"]["S"] for query in queries],
-                         ["row-1", "row-1", "row-2", "row-3"])
+                         ["row-1", "row-1", "row-2", "row-3", "test#row-1", "test#row-1", "test#row-2", "test#row-3"])
         self.assertEqual(queries[0]["ExpressionAttributeValues"][":cutoff"], {"S": photos.expired_key(NOW)})
         self.assertTrue(all(query["KeyConditionExpression"] == "row_id = :row AND photo_key <= :cutoff"
                             for query in queries))

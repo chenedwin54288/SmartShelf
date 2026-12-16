@@ -40,3 +40,4 @@ class RowPhotoSelector {
 };
 
 size_t formatPhotoMetadata(const RowPhoto &photo, const char *id, char *output, size_t size);
+const char *photoErrorName(PhotoError error);

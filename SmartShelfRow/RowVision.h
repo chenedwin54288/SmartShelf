@@ -1,13 +1,9 @@
 #pragma once
 
-#ifndef SMARTSHELF_BENCH
-#define SMARTSHELF_BENCH 0
-#endif
+#include "RowDetection.h"
 
-#if !SMARTSHELF_BENCH
-#include "RowController.h"
-
-void startRowVision();
+bool startRowVision();
+bool queueTestCapture(const DetectionRequest &request);
 // Only after a deep sleep entered with verified sensor standby.
 void resumeRowVisionStandby();
 const char *rowVisionStatus();
@@ -17,7 +13,3 @@ void pollRowVision(RowController &row, uint32_t now);
 // directly on boot for weight-only mode, without starting the inference task.
 bool rowVisionBusy();
 bool standbyRowVision();
-#else
-inline bool rowVisionBusy() { return false; }
-inline bool standbyRowVision() { return true; }
-#endif

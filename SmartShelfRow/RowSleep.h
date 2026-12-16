@@ -15,3 +15,5 @@ RowWake takeRowWake(RowController &row);
 // Called only with a saved, stable row, no capture in flight and Wi-Fi off.
 // Success enters deep sleep. A failure returns with the digital GPIO restored.
 void sleepUntilChange(const RowController &row, int32_t offset, float countsPerGram);
+
+void printRowSleepStatus(RowWake wake, float baselineGrams, int32_t offset, float countsPerGram);

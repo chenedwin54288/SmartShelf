@@ -39,6 +39,19 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: expires_at
         Enabled: true
+  DetectionControl:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: row_id, AttributeType: S}
+        - {AttributeName: record, AttributeType: S}
+      KeySchema:
+        - {AttributeName: row_id, KeyType: HASH}
+        - {AttributeName: record, KeyType: RANGE}
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
   Alerts:
     Type: AWS::SNS::Topic
   RowDevicePolicy:
@@ -58,12 +71,18 @@ Resources:
             Resource:
               - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/events
               - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/photos
+              - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/mode
+              - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/detect/result
           - Effect: Allow
             Action: iot:Subscribe
-            Resource: !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/smartshelf/${!iot:Connection.Thing.ThingName}/ack
+            Resource:
+              - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/smartshelf/${!iot:Connection.Thing.ThingName}/ack
+              - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/smartshelf/${!iot:Connection.Thing.ThingName}/detect/request
           - Effect: Allow
             Action: iot:Receive
-            Resource: !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/ack
+            Resource:
+              - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/ack
+              - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/${!iot:Connection.Thing.ThingName}/detect/request
   Ingest:
     Type: AWS::Serverless::Function
     Properties:
@@ -141,6 +160,40 @@ Resources:
             Sql: >-
               SELECT encode(*, 'base64') AS payload, topic(2) AS source_row
               FROM 'smartshelf/+/photos'
+  DetectionIngest:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: detection.ingest
+      Runtime: python3.12
+      Timeout: 10
+      Environment:
+        Variables:
+          DETECTION_TABLE: !Ref DetectionControl
+          PHOTO_TABLE: !Ref PhotoHistory
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt DetectionControl.Arn
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt PhotoHistory.Arn
+      Events:
+        Mode:
+          Type: IoTRule
+          Properties:
+            AwsIotSqlVersion: '2016-03-23'
+            Sql: >-
+              SELECT 'mode' AS event_type, schema_version, boot_id, mode, camera_ready,
+              timestamp() AS reported_at, topic(2) AS source_row FROM 'smartshelf/+/mode'
+        Result:
+          Type: IoTRule
+          Properties:
+            AwsIotSqlVersion: '2016-03-23'
+            Sql: >-
+              SELECT 'result' AS event_type, encode(*, 'base64') AS payload,
+              topic(2) AS source_row FROM 'smartshelf/+/detect/result'
   PhotoCleanup:
     Type: AWS::Serverless::Function
     Properties:
@@ -178,6 +231,8 @@ Resources:
         Variables:
           INVENTORY_TABLE: !Ref Inventory
           PHOTO_TABLE: !Ref PhotoHistory
+          DETECTION_TABLE: !Ref DetectionControl
+          IOT_ENDPOINT: !Ref IoTDataEndpoint
           DASHBOARD_PASSWORD: !Ref DashboardPassword
       Policies:
         - Statement:
@@ -187,6 +242,15 @@ Resources:
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:Query]
               Resource: !GetAtt PhotoHistory.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt DetectionControl.Arn
+            - Effect: Allow
+              Action: iot:Publish
+              Resource:
+                - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-1/detect/request
+                - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-2/detect/request
+                - !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/smartshelf/row-3/detect/request
       Events:
         Page:
           Type: HttpApi
@@ -211,6 +275,24 @@ Resources:
           Properties:
             ApiId: !Ref DashboardApi
             Path: /rows/{row_id}/photos/{photo_key}/image
+            Method: GET
+        TestMode:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DashboardApi
+            Path: /rows/{row_id}/tests
+            Method: GET
+        StartTest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DashboardApi
+            Path: /rows/{row_id}/tests
+            Method: POST
+        TestRequest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DashboardApi
+            Path: /rows/{row_id}/tests/{request_id}
             Method: GET
 Outputs:
   DashboardUrl:

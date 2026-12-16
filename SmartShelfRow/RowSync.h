@@ -1,9 +1,11 @@
 #pragma once
 
-#include "RowPhoto.h"
+#include "RowDetection.h"
+#include "RowMode.h"
 
-// Called from the sketch only. Offer the latest durable revision on every boot.
-bool startRowSync();
+void startRowNetwork();
+bool rowWifiConnected();
+bool startRowSync(StartupMode mode, bool cameraReady);
 void offerSnapshot(const RowState &state);
 
 // Poll while the row is idle and saved. The worker drains the latest update
@@ -15,3 +17,5 @@ void resumeRowSync();
 uint32_t rowPhotoTime();
 // Takes ownership of the JPEG, including when the event is dropped.
 void offerRowPhoto(const RowPhoto &photo);
+// Takes ownership of the JPEG, including when the result is dropped.
+void offerDetectionResult(const DetectionResult &result);

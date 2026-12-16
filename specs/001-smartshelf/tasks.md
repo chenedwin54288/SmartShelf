@@ -40,3 +40,16 @@ Use `feature/row-photo-history` from the original `main` at `e37c880`. At each c
 - The simulated 130-second sequence preserved 130, 5, 5 and 0 automatic camera requests in A through D. With a synchronized clock, 5, 3, 3 and 0 frames qualified for periodic uploads respectively. Alert reasons can share a frame.
 - All three C++ suites and 13 Python tests passed. A local MQTT fixture exercised C's sleep delay, the timeout, a failed write and delivery of a 56 KiB test payload to the cloud decoder. The XIAO build with placeholder AWS settings and the Wokwi build compiled. SAM lint and build passed. Desktop and mobile dashboard fixtures covered selection, pagination, camera errors and expiry.
 - Live delivery, expiry cleanup in AWS and measurements on the physical shelf still need a deployed stack and the updated firmware.
+
+## Boot-selected camera testing
+
+| Status | Suggested commit | Deliverable and verification |
+| --- | --- | --- |
+| In review | `feat(firmware): select row mode at boot` | Added the Serial menu and Test capture path. Tested startup commands, offline timeout, and detection message handling on the host. The XIAO ESP32-S3 and Wokwi firmware builds passed. |
+| In review | `feat(aws): handle Test capture requests` | Scoped topics by device, tracked mode and request state, and added 24-hour retention. Tested conditional reservation and completion, expiry, row isolation, and authorization. The SAM template validates and builds. |
+| In review | `feat(dashboard): add boot-selected Test view` | Added row selection, Detect once, overlays and history. Verified the Running and Test views in Chromium with fixtures. The live pilot needs the updated AWS stack and a physical row. |
+
+### Integration with the four power modes
+
+- Keep the boot choice (`StartupMode`) separate from the four inventory strategies (`RowMode`). Check that the default and explicit `run-mode` paths restore the saved strategy. A C wake should skip the startup delay.
+- In `test-mode`, check that one dashboard request produces one response and leaves the inventory revision and saved experiment unchanged. Reboot and confirm that D still reports zero automatic camera requests when it was the last selected strategy.

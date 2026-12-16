@@ -1,8 +1,8 @@
 #include "RowSync.h"
-#include "RowVision.h"
 #include <cstdlib>
 
-#if !defined(SMARTSHELF_SIMULATION) && __has_include("secrets.h")
+#if __has_include("secrets.h")
+#include "RowVision.h"
 #include <Arduino.h>
 #include <PubSubClient.h>
 #include <WiFi.h>
@@ -10,14 +10,13 @@
 #include <atomic>
 #include <cstring>
 #include <time.h>
-#include "secrets.h"
-#if !SMARTSHELF_BENCH
 #include "esp_random.h"
-#endif
+#include "secrets.h"
 
 namespace {
 constexpr uint32_t RETRY_MS = 5000;
 constexpr uint32_t DRAIN_MS = 6000;
+constexpr uint32_t MODE_REPORT_MS = 30000;
 constexpr time_t EARLIEST_VALID_TIME = 1704067200;
 constexpr bool validRowId(const char (&id)[6]) {
   return id[0] == 'r' && id[1] == 'o' && id[2] == 'w' && id[3] == '-' &&
@@ -36,23 +35,32 @@ SyncRequest latest;
 uint32_t nextSleepId = 1;
 std::atomic<uint32_t> stoppedSleepId{0};
 QueueHandle_t pendingQueue = nullptr;
+QueueHandle_t detectionResults = nullptr;
 WiFiClientSecure tls;
 PubSubClient mqtt(tls);
 char eventsTopic[40];
 char ackTopic[40];
 uint32_t acknowledged = 0;
 uint32_t sentRevision = 0;
+StartupMode selectedMode = StartupMode::Running;
+bool wifiStarted = false;
+bool syncStarted = false;
+bool testCameraReady = false;
+char bootId[DETECTION_ID_SIZE];
+char modeTopic[40];
+char detectionRequestTopic[40];
+char detectionResultTopic[40];
+uint32_t lastDetectionSequence = 0;
 
-#if !SMARTSHELF_BENCH
 constexpr size_t PHOTO_CHUNK_BYTES = 4096;
 char photosTopic[40];
 RowPhoto pendingPhoto;
 portMUX_TYPE photoLock = portMUX_INITIALIZER_UNLOCKED;
 
 // PubSubClient encodes a 16-bit remaining length, including the topic.
-static_assert(PHOTO_JPEG_LIMIT + PHOTO_METADATA_LIMIT + 1 + sizeof(photosTopic) + 2 <= UINT16_MAX);
+static_assert(PHOTO_JPEG_LIMIT + PHOTO_METADATA_LIMIT + 1 + sizeof(detectionResultTopic) + 2 <= UINT16_MAX);
 
-void captureId(char (&id)[33]) {
+void makeId(char (&id)[DETECTION_ID_SIZE]) {
   constexpr char hex[] = "0123456789abcdef";
   uint8_t bytes[16];
   esp_fill_random(bytes, sizeof(bytes));
@@ -63,23 +71,43 @@ void captureId(char (&id)[33]) {
   id[32] = '\0';
 }
 
-bool publishPhoto(const RowPhoto &photo) {
-  char id[33];
-  captureId(id);
-  char metadata[512];
-  const size_t length = formatPhotoMetadata(photo, id, metadata, sizeof(metadata));
-  if (!length) return true;
-
-  if (!mqtt.beginPublish(photosTopic, length + photo.jpegSize, false) ||
+bool publishJpeg(const char *topic, const char *metadata, size_t length, const RowPhoto &photo,
+                 uint32_t deadline = UINT32_MAX) {
+  if (!mqtt.beginPublish(topic, length + photo.jpegSize, false) ||
       mqtt.write(reinterpret_cast<const uint8_t *>(metadata), length) != length) return false;
   for (size_t offset = 0; offset < photo.jpegSize;) {
     const size_t remaining = photo.jpegSize - offset;
     const size_t count = remaining < PHOTO_CHUNK_BYTES ? remaining : PHOTO_CHUNK_BYTES;
-    if (!photo.fresh(static_cast<uint32_t>(time(nullptr))) ||
+    const uint32_t epoch = time(nullptr);
+    if (epoch >= deadline || !photo.fresh(epoch) ||
         mqtt.write(photo.jpeg + offset, count) != count) return false;
     offset += count;
   }
   return mqtt.endPublish() != 0;
+}
+
+bool publishPhoto(const RowPhoto &photo) {
+  char id[DETECTION_ID_SIZE];
+  makeId(id);
+  char metadata[512];
+  const size_t length = formatPhotoMetadata(photo, id, metadata, sizeof(metadata));
+  return !length || publishJpeg(photosTopic, metadata, length, photo);
+}
+
+void processDetectionResult(bool connected, uint32_t epoch) {
+  DetectionResult result;
+  if (!detectionResults || xQueuePeek(detectionResults, &result, 0) != pdTRUE) return;
+  if (!connected && epoch < result.request.deadline) return;
+  if (xQueueReceive(detectionResults, &result, 0) != pdTRUE) return;
+  if (connected && epoch < result.request.deadline) {
+    // cJSON needs extra space while writing into a preallocated buffer.
+    static char metadata[PHOTO_METADATA_LIMIT + 8];
+    const size_t length = formatDetectionResult(result, metadata, sizeof(metadata));
+    if (length && !publishJpeg(detectionResultTopic, metadata, length, result.photo, result.request.deadline)) {
+      tls.stop();
+    }
+  }
+  free(result.photo.jpeg);
 }
 
 void processPendingPhoto(bool connected, uint32_t epoch) {
@@ -95,7 +123,6 @@ void processPendingPhoto(bool connected, uint32_t epoch) {
   if (connected && photo.fresh(epoch) && !publishPhoto(photo)) tls.stop();
   free(photo.jpeg);
 }
-#endif
 
 void receiveAck(char *topic, uint8_t *payload, unsigned int length) {
   if (strcmp(topic, ackTopic) != 0 || length == 0 || length > 10) return;
@@ -105,6 +132,26 @@ void receiveAck(char *topic, uint8_t *payload, unsigned int length) {
     revision = revision * 10 + payload[i] - '0';
   }
   if (revision == sentRevision && revision > acknowledged) acknowledged = revision;
+}
+
+void receiveMessage(char *topic, uint8_t *payload, unsigned int length) {
+  if (selectedMode == StartupMode::Running) {
+    receiveAck(topic, payload, length);
+    return;
+  }
+  if (!testCameraReady || strcmp(topic, detectionRequestTopic) != 0) return;
+  DetectionRequest request;
+  const auto epoch = rowPhotoTime();
+  if (!epoch || !parseDetectionRequest(payload, length, request) || strcmp(request.bootId, bootId) != 0 ||
+      request.sequence <= lastDetectionSequence || request.deadline <= epoch || request.deadline - epoch > 35) return;
+  if (queueTestCapture(request)) lastDetectionSequence = request.sequence;
+}
+
+void reportMode() {
+  char message[128];
+  snprintf(message, sizeof(message), "{\"schema_version\":1,\"boot_id\":\"%s\",\"mode\":\"%s\",\"camera_ready\":%s}",
+           bootId, selectedMode == StartupMode::Test ? "test" : "running", testCameraReady ? "true" : "false");
+  mqtt.publish(modeTopic, message);
 }
 
 bool publish(const RowState &state) {
@@ -130,36 +177,32 @@ bool drainFinished(const SyncRequest &request) {
   if (!request.sleepId) return false;
   if (millis() - request.requestedAt >= DRAIN_MS) return true;
   if (request.state.revision > acknowledged) return false;
-#if !SMARTSHELF_BENCH
   // A verification can produce a photo without changing the inventory revision.
   // Give it a publish attempt before C turns Wi-Fi off, within the same grace period.
   portENTER_CRITICAL(&photoLock);
   const bool photoPending = pendingPhoto.capturedAt != 0;
   portEXIT_CRITICAL(&photoLock);
   return !photoPending;
-#else
-  return true;
-#endif
 }
 
 void syncTask(void *) {
-  connectWiFi();
   tls.setCACert(AWS_ROOT_CA);
   tls.setCertificate(AWS_DEVICE_CERT);
   tls.setPrivateKey(AWS_DEVICE_PRIVATE_KEY);
-  // An in-flight connect can outlast the drain grace period.
+  // A blocking connection may outlast the grace period for Mode C.
   tls.setConnectionTimeout(3000);
-  tls.setHandshakeTimeout(4);
+  tls.setHandshakeTimeout(selectedMode == StartupMode::Test ? 10 : 4);
   mqtt.setServer(AWS_IOT_ENDPOINT, 8883);
-  mqtt.setSocketTimeout(2);
-  mqtt.setCallback(receiveAck);
+  mqtt.setSocketTimeout(selectedMode == StartupMode::Test ? 5 : 2);
+  mqtt.setCallback(receiveMessage);
   bool clockStarted = false;
   uint32_t lastConnect = millis() - RETRY_MS;
   uint32_t lastSend = 0;
+  uint32_t lastModeReport = 0;
   SyncRequest pending;
 
   for (;;) {
-    xQueueReceive(pendingQueue, &pending, 0);
+    if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
     if (drainFinished(pending)) {
       if (mqtt.connected()) mqtt.disconnect();
       tls.stop();
@@ -189,45 +232,76 @@ void syncTask(void *) {
       if (epoch >= EARLIEST_VALID_TIME) {
         if (!mqtt.connected() && now - lastConnect >= RETRY_MS) {
           if (mqtt.connect(ROW_ID)) {
-            if (!mqtt.subscribe(ackTopic, 1)) mqtt.disconnect();
+            const char *topic = selectedMode == StartupMode::Running ? ackTopic : detectionRequestTopic;
+            if (!mqtt.subscribe(topic, 1)) mqtt.disconnect();
+            lastModeReport = now - MODE_REPORT_MS;
           }
           lastConnect = millis();
         }
         if (mqtt.connected() && mqtt.loop()) {
-          // A new revision or a sleep request may have arrived during TLS.
-          xQueueReceive(pendingQueue, &pending, 0);
+          // Running owns the inventory queue. Test only handles camera requests.
+          // Recheck after TLS in case the latest revision or sleep ID changed.
+          if (pendingQueue) xQueueReceive(pendingQueue, &pending, 0);
           const RowState &state = pending.state;
-          if (!drainFinished(pending) && state.revision > acknowledged &&
-              (state.revision != sentRevision || millis() - lastSend >= RETRY_MS) &&
-              publish(state)) {
-            sentRevision = state.revision;
-            lastSend = millis();
+          if (!drainFinished(pending)) {
+            if (state.revision > acknowledged &&
+                (state.revision != sentRevision || millis() - lastSend >= RETRY_MS) &&
+                publish(state)) {
+              sentRevision = state.revision;
+              lastSend = millis();
+            }
+            if (now - lastModeReport >= MODE_REPORT_MS) {
+              reportMode();
+              lastModeReport = now;
+            }
           }
         }
       }
     } else if (mqtt.connected()) {
       tls.stop();
     }
-#if !SMARTSHELF_BENCH
-    processPendingPhoto(mqtt.connected(), static_cast<uint32_t>(time(nullptr)));
-#endif
+    const auto currentEpoch = static_cast<uint32_t>(time(nullptr));
+    if (selectedMode == StartupMode::Running) processPendingPhoto(mqtt.connected(), currentEpoch);
+    else processDetectionResult(mqtt.connected(), currentEpoch);
     vTaskDelay(pdMS_TO_TICKS(50));
   }
 }
 }
 
-bool startRowSync() {
-  if (pendingQueue) return true;
+void startRowNetwork() {
+  if (wifiStarted) return;
+  connectWiFi();
+  wifiStarted = true;
+}
+
+bool rowWifiConnected() { return WiFi.status() == WL_CONNECTED; }
+
+bool startRowSync(StartupMode mode, bool cameraReady) {
+  if (syncStarted) return mode == selectedMode;
+  startRowNetwork();
+  selectedMode = mode;
+  makeId(bootId);
   snprintf(eventsTopic, sizeof(eventsTopic), "smartshelf/%s/events", ROW_ID);
   snprintf(ackTopic, sizeof(ackTopic), "smartshelf/%s/ack", ROW_ID);
-#if !SMARTSHELF_BENCH
   snprintf(photosTopic, sizeof(photosTopic), "smartshelf/%s/photos", ROW_ID);
-#endif
-  pendingQueue = xQueueCreate(1, sizeof(SyncRequest));
-  if (!pendingQueue) return false;
-  if (xTaskCreate(syncTask, "shelf-sync", 8192, nullptr, 1, nullptr) == pdPASS) return true;
-  vQueueDelete(pendingQueue);
+  snprintf(modeTopic, sizeof(modeTopic), "smartshelf/%s/mode", ROW_ID);
+  snprintf(detectionRequestTopic, sizeof(detectionRequestTopic), "smartshelf/%s/detect/request", ROW_ID);
+  snprintf(detectionResultTopic, sizeof(detectionResultTopic), "smartshelf/%s/detect/result", ROW_ID);
+  if (mode == StartupMode::Running) {
+    pendingQueue = xQueueCreate(1, sizeof(SyncRequest));
+    if (!pendingQueue) return false;
+  } else if (cameraReady && mqtt.setBufferSize(512)) {
+    detectionResults = xQueueCreate(1, sizeof(DetectionResult));
+  }
+  testCameraReady = mode == StartupMode::Test && detectionResults;
+  if (xTaskCreate(syncTask, "shelf-sync", 8192, nullptr, 1, nullptr) == pdPASS) {
+    syncStarted = true;
+    return true;
+  }
+  if (pendingQueue) vQueueDelete(pendingQueue);
+  if (detectionResults) vQueueDelete(detectionResults);
   pendingQueue = nullptr;
+  detectionResults = nullptr;
   return false;
 }
 
@@ -239,7 +313,13 @@ void offerSnapshot(const RowState &state) {
 }
 
 bool prepareRowSyncForSleep() {
-  if (!pendingQueue) return true;
+  if (!pendingQueue) {
+    // The boot selector may have started Wi-Fi before queue or task allocation failed.
+    if (selectedMode == StartupMode::Test) return false;
+    if (!wifiStarted) return true;
+    WiFi.setAutoReconnect(false);
+    return WiFi.mode(WIFI_OFF);
+  }
   if (!latest.sleepId) {
     latest.sleepId = nextSleepId++;
     latest.requestedAt = millis();
@@ -254,9 +334,8 @@ void resumeRowSync() {
   xQueueOverwrite(pendingQueue, &latest);
 }
 
-#if !SMARTSHELF_BENCH
 uint32_t rowPhotoTime() {
-  if (!pendingQueue) return 0;
+  if (!pendingQueue && !detectionResults) return 0;
   const time_t epoch = time(nullptr);
   return epoch >= EARLIEST_VALID_TIME ? static_cast<uint32_t>(epoch) : 0;
 }
@@ -272,15 +351,19 @@ void offerRowPhoto(const RowPhoto &photo) {
   portEXIT_CRITICAL(&photoLock);
   free(discarded.jpeg);
 }
-#endif
+
+void offerDetectionResult(const DetectionResult &result) {
+  if (detectionResults && xQueueSend(detectionResults, &result, 0) == pdTRUE) return;
+  free(result.photo.jpeg);
+}
 #else
-bool startRowSync() { return false; }
+void startRowNetwork() {}
+bool rowWifiConnected() { return false; }
+bool startRowSync(StartupMode, bool) { return false; }
 void offerSnapshot(const RowState &) {}
 bool prepareRowSyncForSleep() { return true; }
 void resumeRowSync() {}
-#endif
-
-#if defined(SMARTSHELF_SIMULATION) || !__has_include("secrets.h") || SMARTSHELF_BENCH
 uint32_t rowPhotoTime() { return 0; }
 void offerRowPhoto(const RowPhoto &photo) { free(photo.jpeg); }
+void offerDetectionResult(const DetectionResult &result) { free(result.photo.jpeg); }
 #endif
