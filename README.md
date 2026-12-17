@@ -19,7 +19,7 @@ ShelfSense tracks products on a shelf using a load cell and an ESP32-S3 camera o
 
 Start with the local stock workflow. For cloud sync, deploy the backend, create one IoT Thing and certificate per board, and copy the example header to a local `secrets.h` in the sketch folder. Enter your own Wi-Fi details and AWS IoT credentials there. Use the deployment’s **DashboardUrl** output and sign in as `viewer` with the password chosen during deployment. [AWS deployment](cloud/README.md) · [Firmware configuration](SmartShelfRow/README.md#optional-aws-sync)
 
-**Team demo:** The team dashboard uses its own deployment credentials. [Open the team dashboard](https://vhg7e08dk7.execute-api.eu-north-1.amazonaws.com/)
+**Team demo.** Sign in with the team’s deployment credentials. [Open the team dashboard](https://vhg7e08dk7.execute-api.eu-north-1.amazonaws.com/)
 
 ## How it works
 
@@ -29,6 +29,7 @@ Use the dashboard’s **Test** view for a manual camera check when the board boo
 
 ## Project materials
 
-- [Final presentation](ppt/ShelfSense.pptx)
+- [Final presentation](ppt/ShelfSense-submission.pptx) · [Evaluation results and verification](docs/evaluation.md)
+- [Image dataset](SmartShelfImageCapture/README.md) · [Physical accuracy workbook](ppt/ShelfSense-physical-accuracy.xlsx)
 - [Camera holder print files and dimensions](ref/XIAO-camera-holder-print-package.zip)
 - [Specification and acceptance scenarios](specs/001-smartshelf/spec.md)

@@ -7,8 +7,11 @@
 /cloud/.aws-sam/
 /cloud/samconfig.toml
 
-# Local sketch options, dataset exports, and presentation backups.
+# Local sketch options and duplicate dataset exports.
 /SmartShelfRow/build_opt.h
 /SmartShelfImageCapture/images_of_*.zip
+
+# Local PowerPoint working copies and Office lock files.
 /ppt/old.pptx
+/ppt/ShelfSense.pptx
 /ppt/~$*.pptx

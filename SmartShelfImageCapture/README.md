@@ -11,7 +11,7 @@ The [expanded image folder](expanded/) contains the 380 source photos collected 
 | Empty shelf | 50 |
 | **Total** | **380** |
 
-The deployed model has three product labels: `cake`, `fisherman`, and `nakd`. Mixed and empty scenes are examples used to collect product and background observations. The repository includes the source JPEGs and the trained Arduino export. Use the original Edge Impulse project to retrieve any bounding-box annotations and the exact train/test assignments. [Trained model ZIP](../SmartShelfTrainedModel/ei-smartshelf-1.zip)
+The deployed product labels are `cake`, `fisherman`, and `nakd`. Mixed and empty scenes are examples used to collect product and background observations. The repository includes the source JPEGs and the trained Arduino export. Use the original Edge Impulse project to retrieve any bounding-box annotations and the exact train/test assignments. [Trained model ZIP](../SmartShelfTrainedModel/ei-smartshelf-1.zip)
 
 ## Collect more images
 
