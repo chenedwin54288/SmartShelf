@@ -158,7 +158,7 @@ The IoT rule routes `smartshelf/+/events` to the ingest Lambda. The Lambda valid
 
 After a write succeeds or DynamoDB confirms the revision is already stored or superseded, the Lambda publishes the incoming revision as decimal text on `smartshelf/<row_id>/ack`. For the example above, the reply is `7` on `smartshelf/row-1/ack`. Duplicate messages leave the current row and history intact.
 
-After a weight wake, the board verifies stock while the network task reconnects. It offers its latest saved snapshot again and retries pending deliveries while awake. With AWS enabled, a stable row goes back to sleep after the latest inventory revision and all queued Running photos have been acknowledged. The photo acknowledgment identifies the capture separately. [Running mode sequence](../ppt/ShelfSense-running-sequence.md)
+After a weight wake, the board verifies stock while the network task reconnects. It offers its latest saved snapshot again and retries pending deliveries while awake. With AWS enabled, a stable row goes back to sleep after the latest inventory revision and all queued Running photos have been acknowledged. The photo acknowledgment identifies the capture separately. [Running mode state machine](../SmartShelfRow/README.md#state-machine)
 
 ### Row photos and retention
 

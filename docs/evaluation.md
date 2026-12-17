@@ -4,17 +4,17 @@
 
 | Evidence | Reported result |
 | --- | --- |
-| Edge Impulse validation | **99.0% F1** in the validation screenshot on the model training slide. The screenshot reports class F1 scores of 0.98 for cake, 0.98 for fisherman, and 1.00 for nakd. |
-| Physical camera trials | The workbook contains 40 planned trials and zero recorded trial results. On-device exact-match accuracy and inference latency are pending. |
+| Edge Impulse validation | **99.0% F1** on the Edge Impulse validation set. The reported class F1 scores are 0.98 for cake, 0.98 for fisherman, and 1.00 for nakd. |
+| Physical camera trials | The planned 40-trial evaluation has zero recorded trial results. On-device exact-match accuracy and inference latency are pending. |
 | Sensor fusion accuracy | A comparison of vision-only, weight-only, and fused decisions on the same scripted shelf events is pending. |
 
-The release includes 380 source JPEGs and the 160 × 160 INT8 FOMO export. The dataset panel in the presentation shows 306 training and 74 test images. Keep the exact split membership and capture-session provenance with any future model evaluation. [Dataset](../SmartShelfImageCapture/README.md) · [Model and result slides](../ppt/ShelfSense-submission.pptx)
+The release includes 380 source JPEGs and the 160 × 160 INT8 FOMO export. The reported dataset split was 306 training images and 74 test images. Keep the exact split membership and capture-session provenance with any future model evaluation. [Dataset](../SmartShelfImageCapture/README.md)
 
-For physical camera trials, fix the camera position, vary product placement and lighting within the expected operating conditions, and record actual item counts, detected counts, inference time, and failed captures. A trial is an exact match when all three class counts agree. Report matches over scored captures and report capture failures separately. For the sensor fusion comparison, replay the same placement, removal, return, and wrong-product events and score the confirmed count and alert for each method. [Physical trial workbook](../ppt/ShelfSense-physical-accuracy.xlsx)
+For physical camera trials, fix the camera position, vary product placement and lighting within the expected operating conditions, and record actual item counts, detected counts, inference time, and failed captures. A trial is an exact match when all three class counts agree. Report matches over scored captures and report capture failures separately. For the sensor fusion comparison, replay the same placement, removal, return, and wrong-product events and score the confirmed count and alert for each method.
 
 ## USB power measurements
 
-The presentation reports USB power measured with an FNIRSI FNAC-28 over the same **130-second** workload for all four configurations. Start with an assigned, empty shelf, measure idle from 0–30 s, and then follow this schedule.
+USB power was measured with an FNIRSI FNAC-28 over the same **130-second** workload for all four configurations. Start with an assigned, empty shelf, measure idle from 0–30 s, and then follow this schedule.
 
 | Time | Action |
 | --- | --- |
@@ -32,7 +32,7 @@ The presentation reports USB power measured with an FNIRSI FNAC-28 over the same
 | ULP fusion | 128.7 | 262.7 | 8.332 |
 | Weight only | 406.9 | 411.0 | 14.798 |
 
-ULP fusion used about **71% less energy** than standard sensor fusion over this workload. These values are transcribed from the presentation. The `power-consumption` experiment branch documents the four selectable modes in its `POWER-CONSUMPTION.md`. The raw meter exports and the exact firmware revision used for these traces are pending. [Power methodology and results slides](../ppt/ShelfSense-submission.pptx)
+ULP fusion used about **71% less energy** than standard sensor fusion over this workload. The `power-consumption` experiment branch documents the four selectable modes in its `POWER-CONSUMPTION.md`. The raw meter exports and the exact firmware revision used for these traces are pending.
 
 ## Submission verification
 

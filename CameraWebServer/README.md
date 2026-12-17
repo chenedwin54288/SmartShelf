@@ -12,8 +12,6 @@ You’ll need a **Seeed Studio XIAO ESP32-S3 Sense**, its **Sense camera expansi
 2. Attach the included antenna to the XIAO. [Seeed hardware guide](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/#hardware-preparation)
 3. Connect the XIAO to your computer with the USB-C data cable.
 
-If you use the adjustable holder, pass both rods through the plate and uprights at the same height and keep the lens unobstructed. [Printable parts and dimensions](../ref/XIAO-camera-holder-print-package.zip)
-
 ## Set up Arduino IDE
 
 1. Install Arduino IDE. In **File → Preferences → Additional Boards Manager URLs**, add the Espressif package index if it isn’t already listed.

@@ -23,13 +23,12 @@ Start with the local stock workflow. For cloud sync, deploy the backend, create 
 
 ## How it works
 
-In Running mode, the ULP coprocessor reads the scale while the main CPU and Wi-Fi sleep. A sustained weight change wakes the board. It checks the shelf with the camera and weight sensor while Wi-Fi reconnects. With AWS enabled, the board waits for the inventory revision and any queued alert photos to be acknowledged before sleeping again. The dashboard shows the last confirmed inventory and keeps alert photos available for 24 hours. [Running mode sequence](ppt/ShelfSense-running-sequence.md) · [Editable state machine](ppt/ShelfSense-state-machine.drawio)
+In Running mode, the ULP coprocessor reads the scale while the main CPU and Wi-Fi sleep. A sustained weight change wakes the board. It checks the shelf with the camera and weight sensor while Wi-Fi reconnects. With AWS enabled, the board waits for the inventory revision and any queued alert photos to be acknowledged before sleeping again. The dashboard shows the last confirmed inventory and keeps alert photos available for 24 hours. [Running mode state machine](SmartShelfRow/README.md#state-machine)
 
 Use the dashboard’s **Test** view for a manual camera check when the board boots into `test-mode`. The standalone CameraWebServer sketch also provides a camera test on the local network. [Dashboard Test mode](SmartShelfRow/README.md#5-open-the-aws-dashboard) · [CameraWebServer](CameraWebServer/README.md)
 
 ## Project materials
 
-- [Final presentation](ppt/ShelfSense-submission.pptx) · [Evaluation results and verification](docs/evaluation.md)
-- [Image dataset](SmartShelfImageCapture/README.md) · [Physical accuracy workbook](ppt/ShelfSense-physical-accuracy.xlsx)
-- [Camera holder print files and dimensions](ref/XIAO-camera-holder-print-package.zip)
+- [Evaluation results and verification](docs/evaluation.md)
+- [Image dataset](SmartShelfImageCapture/README.md)
 - [Specification and acceptance scenarios](specs/001-smartshelf/spec.md)

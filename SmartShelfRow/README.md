@@ -112,7 +112,7 @@ stateDiagram-v2
     Monitoring --> Unassigned: Press Reset
 ```
 
-**Reset** also returns the row to **Unassigned** during registration, verification, or a retry. It clears the product assignment, count, and alert, and discards any pending camera result. [Running mode sequence](../ppt/ShelfSense-running-sequence.md) · [Editable diagram](../ppt/ShelfSense-state-machine.drawio)
+**Reset** also returns the row to **Unassigned** during registration, verification, or a retry. It clears the product assignment, count, and alert, and discards any pending camera result.
 
 ## Low-power Running mode
 
