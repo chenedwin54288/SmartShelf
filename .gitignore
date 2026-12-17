@@ -1,2 +1,14 @@
 # Local AWS IoT device certificates and private keys.
 /smartshelf-certs.*/
+
+# SAM output and local deployment settings.
+/.aws-sam/
+/samconfig.toml
+/cloud/.aws-sam/
+/cloud/samconfig.toml
+
+# Local sketch options, dataset exports, and presentation backups.
+/SmartShelfRow/build_opt.h
+/SmartShelfImageCapture/images_of_*.zip
+/ppt/old.pptx
+/ppt/~$*.pptx
