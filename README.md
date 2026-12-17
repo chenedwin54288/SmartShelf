@@ -27,6 +27,10 @@ In Running mode, the ULP coprocessor reads the scale while the main CPU and Wi-F
 
 Use the dashboard’s **Test** view for a manual camera check when the board boots into `test-mode`. The standalone CameraWebServer sketch also provides a camera test on the local network. [Dashboard Test mode](SmartShelfRow/README.md#5-open-the-aws-dashboard) · [CameraWebServer](CameraWebServer/README.md)
 
+## Presentation
+
+[Open the presentation PDF](ppt/ShelfSense.pdf) · [Download the PowerPoint](ppt/ShelfSense.pptx?raw=true)
+
 ## Project materials
 
 - [Evaluation results and verification](docs/evaluation.md)

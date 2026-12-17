@@ -11,9 +11,8 @@
 /SmartShelfRow/build_opt.h
 /SmartShelfImageCapture/images_of_*.zip
 
-# Local PowerPoint working copies and Office lock files.
+# Local PowerPoint backups and Office lock files.
 /ppt/old.pptx
-/ppt/ShelfSense.pptx
 /ppt/~$*.pptx
 
 # Local archive.
