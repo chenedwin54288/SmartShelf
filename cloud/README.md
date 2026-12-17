@@ -1,6 +1,8 @@
 # SmartShelf AWS stack
 
-Deploy the stack in the same region as the devices’ AWS IoT Core endpoint. The current SmartShelf deployment uses Stockholm (`eu-north-1`).
+Use this guide after verifying one row locally. Deploy in the same region as your AWS IoT Core endpoint. The examples use Stockholm (`eu-north-1`), the team’s deployment region. [Local setup](../README.md#set-up-a-physical-row)
+
+[Install the tools](#1-install-the-cli-tools-on-ubuntu-or-wsl) · [Deploy](#3-deploy-the-stack) · [Connect a device](#4-connect-the-boards-and-set-up-email-alerts) · [Open the dashboard](#5-open-the-dashboard) · [Protocol reference](#how-the-aws-stack-works)
 
 ## 1. Install the CLI tools on Ubuntu or WSL
 
@@ -72,12 +74,12 @@ cd cloud
 aws iot describe-endpoint --endpoint-type iot:Data-ATS --region eu-north-1 --query endpointAddress --output text
 ```
 
-Validate `template.yaml`, build the Lambda packages, and start guided deployment.
+From a clean checkout, validate the source template, build the six Lambda packages, and deploy the template produced by that build.
 
 ```sh
-sam validate --lint --region eu-north-1
-sam build
-sam deploy --guided --region eu-north-1
+sam validate --lint --template-file template.yaml --region eu-north-1
+sam build --template-file template.yaml
+sam deploy --guided --template-file .aws-sam/build/template.yaml --region eu-north-1
 ```
 
 Enter these values when prompted.
@@ -95,8 +97,14 @@ If SAM asks `Dashboard has no authentication. Is this okay?`, answer `y` for thi
 ## 4. Connect the boards and set up email alerts
 
 1. In AWS IoT Core, create a Thing named `row-1`, `row-2`, or `row-3` for each board you use. Create and activate a separate device certificate for each board.
-2. Attach each certificate to its matching Thing and to the IoT policy listed in the stack’s `RowPolicyName` output. Configure the Thing name, endpoint, and certificate files in the board’s local `secrets.h`. [Firmware configuration](../SmartShelfRow/README.md#optional-aws-sync)
+2. Attach each certificate to its matching Thing and to the IoT policy listed in the stack’s `RowPolicyName` output. Copy `secrets.example.h` to `secrets.h` inside the row sketch folder. Fill in your Wi-Fi settings, matching Thing name, AWS IoT endpoint, root CA, device certificate, and private key. Keep this file local. [Firmware configuration](../SmartShelfRow/README.md#optional-aws-sync)
 3. For email alerts, create an email subscription to the SNS topic listed in `AlertsTopicArn` and confirm it using the link in the message from AWS.
+
+### Replace a board or erase flash
+
+For a new or freshly erased board, use a fresh stack or a row ID that has never sent inventory to the target stack. Pick one of `row-1`, `row-2`, or `row-3` and provision that identity and its certificate as above. Use DHCP for `row-3`. After registration, confirm that the product, count, and last update time change on the dashboard.
+
+The normal **Reset** button clears the assignment and advances the saved revision. Erasing flash restarts revisions from the beginning. If the same row ID already has a higher revision in DynamoDB, AWS can acknowledge the incoming revision as superseded while retaining the previous inventory. Choose a fresh stack if all three row IDs have been used.
 
 ## 5. Open the dashboard
 
@@ -148,7 +156,9 @@ When inventory changes, the device saves its latest row snapshot locally and pub
 
 The IoT rule routes `smartshelf/+/events` to the ingest Lambda. The Lambda validates the snapshot and checks that its `row_id` agrees with the topic. DynamoDB applies only newer revisions and writes the current row and a history entry in one transaction.
 
-After a write succeeds or DynamoDB confirms the revision is already stored or superseded, the Lambda publishes the incoming revision as decimal text on `smartshelf/<row_id>/ack`. For the example above, the reply is `7` on `smartshelf/row-1/ack`. Running devices give AWS sync a bounded window before turning Wi-Fi off for deep sleep. The board offers its latest saved snapshot again on the next wake. Duplicate messages leave the current row and history intact.
+After a write succeeds or DynamoDB confirms the revision is already stored or superseded, the Lambda publishes the incoming revision as decimal text on `smartshelf/<row_id>/ack`. For the example above, the reply is `7` on `smartshelf/row-1/ack`. Duplicate messages leave the current row and history intact.
+
+After a weight wake, the board verifies stock while the network task reconnects. It offers its latest saved snapshot again and retries pending deliveries while awake. With AWS enabled, a stable row goes back to sleep after the latest inventory revision and all queued Running photos have been acknowledged. The photo acknowledgment identifies the capture separately. [Running mode sequence](../ppt/ShelfSense-running-sequence.md)
 
 ### Row photos and retention
 

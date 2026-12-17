@@ -11,6 +11,7 @@ sequenceDiagram
     U->>E: Wake on a sustained weight change of at least 5 g
 
     par Verify the shelf
+        E->>E: Restore the saved row assignment and inventory
         E->>E: Confirm stable weight
         E->>E: Take a photo and run FOMO
         E->>E: Save changed inventory in flash
@@ -34,7 +35,7 @@ sequenceDiagram
     A->>A: Confirm revision in DynamoDB
     A-->>E: Inventory ACK with revision number
 
-    opt New alert
+    opt New Misplaced, Review Required, or Low Stock alert
         E->>A: Upload JPEG with capture ID
         A->>A: Store capture in DynamoDB
         A-->>E: Photo ACK with capture ID
@@ -49,3 +50,5 @@ sequenceDiagram
     E->>W: Disconnect and turn Wi-Fi off
     E->>U: Arm weight monitoring and enter deep sleep
 ```
+
+A saved snapshot can sync as soon as MQTT connects. If the check changes inventory, the new revision supersedes the previous one. Each queued photo keeps its own capture ID.

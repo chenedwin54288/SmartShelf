@@ -1,6 +1,6 @@
-# SmartShelf commit sequence
+# SmartShelf development checkpoints
 
-Complete each group in order. Keep each commit independently verifiable. Fixture observations cover the workflow independently of the Edge Impulse export.
+This development log records earlier designs and the checks available at each milestone. For the submitted workflow and current acceptance criteria, use the [inventory specification](spec.md) and the [README](../../README.md).
 
 | Done | Commit | Requirements | Deliverable and verification |
 | --- | --- | --- | --- |
@@ -14,7 +14,7 @@ Complete each group in order. Keep each commit independently verifiable. Fixture
 | XIAO builds verified, physical camera check pending | `feat(firmware): integrate supplied Edge Impulse model` | R2–R5 | Use the supplied int8 FOMO model in the row observation interface and the standalone CameraWebServer sketch. Test both positions and all three products on one physical row, including a same-weight swap and repeated captures. |
 | [ ] | `docs(smartshelf): record three-row commissioning` | R1–R8 | Record provisioning, hardware setup, and field results. Run the acceptance scenarios across all three physical rows, including an offline reset and independent restart. |
 
-## Verification so far
+## Verification at the original firmware milestone
 
 - The C++ host tests passed for row transitions. Firmware sources also passed syntax checks against stub Arduino interfaces in normal, bench, and MQTT configurations.
 - Python fixtures passed for AWS replay, row isolation, notifications, dashboard authorization, and dashboard snapshots. The dashboard JavaScript passed its syntax check.
@@ -25,7 +25,7 @@ Complete each group in order. Keep each commit independently verifiable. Fixture
 
 ## Row photo history checkpoints
 
-Use `feature/row-photo-history` from the original `main` at `e37c880`. At each checkpoint, show the project owner the diff and verification results and agree on the commit before starting the next group. Confirm AWS deployment before the physical pilot.
+The photo history work began on `feature/row-photo-history` from `e37c880`. These checkpoints describe the branch at that time.
 
 | Status | Suggested commit | Deliverable and verification |
 | --- | --- | --- |

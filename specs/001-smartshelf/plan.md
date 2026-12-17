@@ -1,32 +1,32 @@
-# SmartShelf implementation plan
+# SmartShelf implementation notes
 
 ## Firmware
 
 - Develop a separate `SmartShelfRow` sketch. Use the existing camera and AWS sketches as references. Verify the XIAO pin map against the camera, then document wiring and the calibration procedure.
 - Implement a row controller with a clock, input events, and an observation interface. Each observation carries the stable net weight and a camera result containing detected labels or an unavailable result. The physical sketch and Wokwi share the row workflow. The Wokwi sketch accepts simulated observations over Serial. The physical sketch treats an unavailable camera as a failed observation.
-- Start with a 500 ms stable window, a further 500 ms hands-off delay, and one retry after 1 second. Treat these as bench defaults and tune the stability and unit-weight tolerances from measured readings. Restart settling if movement occurs during a check. Debounce both buttons and process Reset before other pending input. Use an operation generation to reject late camera results after movement or Reset.
-- Store the assignment, unit weight, confirmed count, alert, revision and pending snapshot together in NVS. Keep physical scale calibration across Reset. On a cold boot, verify the assigned row after the weight settles. Across deep sleep, retain the measured baseline in RTC memory and use it to confirm each ULP weight wake.
-- Use the ULP FSM to poll the HX711 during Running mode deep sleep. Nine stable samples outside the 5 g threshold wake the main CPU. Reconnect Wi-Fi while the CPU confirms the event, keep the camera in standby until needed, and let the MQTT worker finish the current update or reach its grace deadline before shutting down the radio. Keep the Wokwi bench awake with simulated detections.
+- Before a check, require a fresh weight within the 2 g stability band for 1 second. Retry an unclear or inconsistent check once after at least 1 second. Restart settling if movement occurs during a check. Debounce both buttons and process Reset before other pending input. Use an operation generation to reject late camera results after movement or Reset.
+- Store the assignment, unit weight, confirmed count, alert, and revision as the latest snapshot in NVS. Keep physical scale calibration across Reset. On a cold boot, verify the assigned row after the weight settles. Across deep sleep, retain the measured baseline in RTC memory and use it to confirm each ULP weight wake.
+- Use the ULP FSM to poll the HX711 during Running mode deep sleep. Nine stable samples outside the 5 g threshold wake the main CPU. Reconnect Wi-Fi while the CPU confirms the event and keep the camera in standby until needed. Once the shelf is stable, wait for AWS to acknowledge the latest inventory revision and queued photo captures before shutting down the radio. Keep the Wokwi bench awake with simulated detections.
 
 ## AWS and dashboard
 
 - Give each device a dedicated AWS IoT thing, certificate and row ID (`row-1`, `row-2`, or `row-3`). Use `smartshelf/<row_id>/events` and `smartshelf/<row_id>/ack`, and scope each device’s permissions to its own client ID and topics.
 - Publish full row snapshots with `schema_version`, `row_id`, `revision`, `product`, `count`, and `alert`. Increment the revision for confirmed changes, alert transitions, registration, and Reset. A Reset snapshot carries a null product, zero count, and no alert.
-- Use an AWS IoT rule and Lambda to conditionally apply newer revisions in DynamoDB and record accepted changes. Acknowledge the accepted or already superseded revision after the database operation. Snapshot retries are safe. Keep the latest pending snapshot on the device until AWS acknowledges that revision or a newer one. When several changes happen offline, AWS receives the latest state and the cloud history may omit intermediate offline changes.
+- Use an AWS IoT rule and Lambda to conditionally apply newer revisions in DynamoDB and record accepted changes. Acknowledge the accepted or already superseded revision after the database operation. Snapshot retries are safe. Retry the latest pending snapshot until AWS acknowledges its revision. When several changes happen offline, AWS receives the latest state and the cloud history may omit intermediate offline changes.
 - Add SNS delivery when a row enters wrong-product or low-stock status. Serve the read-only `GET /rows` API and dashboard on the same HTTPS endpoint with a shared viewer login. Report the time AWS last accepted a new snapshot for each row.
 
 ## Model handoff
 
-Integrate the project owner’s Edge Impulse Arduino export behind the observation interface after the shelf workflow has been verified with fixtures. Validate that the supplied model identifies the three supported labels and counts both positions reliably. Commission all three rows with the supplied model after one physical row passes the acceptance checks.
+Integrate the project owner’s Edge Impulse Arduino export behind the observation interface after the shelf workflow has been verified with fixtures. Validate that the supplied model identifies the three supported labels and counts both positions reliably. The demonstrated shelf has two rows. Use the same acceptance checks for an optional third row.
 
 ## Row photo history
 
 ### Firmware and MQTT
 
-- Reuse the current camera worker and the original JPEG that feeds FOMO. Pass the JPEG and capture time through the same capture token as the observation. Evaluate photo eligibility once the row controller accepts the result, including the outcome after a verification retry. Copy the JPEG into bounded PSRAM before returning the camera buffer. Release the copy after publication, replacement, or invalidation.
+- Reuse the current camera worker and the original JPEG that feeds FOMO. Pass the JPEG and capture time through the same capture token as the observation. Evaluate photo eligibility once the row controller accepts the result, including the outcome after a verification retry. Copy the JPEG into bounded PSRAM before returning the camera buffer. Release an accepted JPEG after its matching acknowledgment. Discard results that are invalidated before acceptance.
 - Select captures on entry into `misplaced` or `review_required`, or on entry into confirmed low stock. Match the existing low-stock notification condition, including an initial registration that qualifies. Record multiple reasons in one entry when they share a frame.
-- Keep one pending photo event in RAM for the current wake. Preserve capture time using elapsed time until the clock synchronizes. Use a metadata-only error entry if a qualifying alert has no usable JPEG. Keep inventory acknowledgements independent of photo publication and retain the latest saved inventory across sleep.
-- Use `smartshelf/<row_id>/photos` with the existing MQTT JSON header and JPEG payload. Keep the 56 KiB JPEG and 4 KiB metadata limits and the 24-hour retention policy.
+- Keep up to three waiting photos and three in-flight photos in RAM. Preserve each capture ID, original JPEG, and capture time through retries. Use elapsed time to recover the capture timestamp once the clock synchronizes and send a metadata-only record when a qualifying check has no usable JPEG. Confirm deliveries independently by inventory revision and capture ID.
+- Use `smartshelf/<row_id>/photos` with the existing MQTT JSON header and JPEG payload. The receiver enforces a 56 KiB JPEG limit, a 4 KiB metadata limit, and 24-hour retention.
 
 ### Ingestion and retention
 
