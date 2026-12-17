@@ -1,0 +1,140 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" type="device" compressed="false">
+  <diagram id="running_aws_sequence" name="Running mode and AWS ACKs">
+    <mxGraphModel dx="1500" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1500" pageHeight="900" background="#F7F9F6">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Running mode sequence" vertex="1" parent="1" style="text;html=1;whiteSpace=wrap;fontFamily=Arial;fontSize=44;fontColor=#173B39;fontStyle=1;align=left;verticalAlign=middle;fillColor=none;strokeColor=none;spacing=0;">
+          <mxGeometry x="73" y="41" width="1345" height="53" as="geometry" />
+        </mxCell>
+        <mxCell id="aws_frame" value="" vertex="1" parent="1" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;fillColor=#F7F9F6;strokeColor=#AEC0B8;fontFamily=Arial;fontSize=18;fontColor=#173B39;fontStyle=0;align=center;verticalAlign=middle;spacing=9;strokeWidth=1.2;">
+          <mxGeometry x="388" y="419" width="1034" height="359" as="geometry" />
+        </mxCell>
+        <mxCell id="ulp_lifeline" value="" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=1.4;strokeColor=#AEC0B8;endArrow=none;endFill=1;dashed=1;fontFamily=Arial;fontSize=17;fontColor=#AEC0B8;fontStyle=0;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="sourcePoint" x="200" y="176" />
+            <mxPoint as="targetPoint" x="200" y="865" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="esp_lifeline" value="" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=1.4;strokeColor=#AEC0B8;endArrow=none;endFill=1;dashed=1;fontFamily=Arial;fontSize=17;fontColor=#AEC0B8;fontStyle=0;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="sourcePoint" x="563" y="176" />
+            <mxPoint as="targetPoint" x="563" y="865" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="aws_lifeline" value="" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=1.4;strokeColor=#AEC0B8;endArrow=none;endFill=1;dashed=1;fontFamily=Arial;fontSize=17;fontColor=#AEC0B8;fontStyle=0;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="sourcePoint" x="919" y="176" />
+            <mxPoint as="targetPoint" x="919" y="865" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="db_lifeline" value="" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=1.4;strokeColor=#AEC0B8;endArrow=none;endFill=1;dashed=1;fontFamily=Arial;fontSize=17;fontColor=#AEC0B8;fontStyle=0;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="sourcePoint" x="1275" y="176" />
+            <mxPoint as="targetPoint" x="1275" y="865" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ulp_header" value="ULP + load cell" vertex="1" parent="1" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;fillColor=#E2F1EB;strokeColor=#AEC0B8;fontFamily=Arial;fontSize=22;fontColor=#173B39;fontStyle=1;align=center;verticalAlign=middle;spacing=9;strokeWidth=1.2;">
+          <mxGeometry x="72" y="109" width="256" height="67" as="geometry" />
+        </mxCell>
+        <mxCell id="esp_header" value="ESP32 main CPU" vertex="1" parent="1" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;fillColor=#E2F1EB;strokeColor=#AEC0B8;fontFamily=Arial;fontSize=22;fontColor=#173B39;fontStyle=1;align=center;verticalAlign=middle;spacing=9;strokeWidth=1.2;">
+          <mxGeometry x="426" y="109" width="274" height="67" as="geometry" />
+        </mxCell>
+        <mxCell id="aws_header" value="AWS IoT + Lambda" vertex="1" parent="1" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;fillColor=#EDF4FA;strokeColor=#AEC0B8;fontFamily=Arial;fontSize=22;fontColor=#173B39;fontStyle=1;align=center;verticalAlign=middle;spacing=9;strokeWidth=1.2;">
+          <mxGeometry x="782" y="109" width="274" height="67" as="geometry" />
+        </mxCell>
+        <mxCell id="db_header" value="DynamoDB" vertex="1" parent="1" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;fillColor=#EDF4FA;strokeColor=#AEC0B8;fontFamily=Arial;fontSize=22;fontColor=#173B39;fontStyle=1;align=center;verticalAlign=middle;spacing=9;strokeWidth=1.2;">
+          <mxGeometry x="1147" y="109" width="256" height="67" as="geometry" />
+        </mxCell>
+        <mxCell id="idle" value="Poll weight&lt;br&gt;CPU and Wi-Fi asleep" vertex="1" parent="1" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#AEC0B8;fontFamily=Arial;fontSize=16;fontColor=#173B39;fontStyle=0;align=center;verticalAlign=middle;spacing=9;strokeWidth=1.2;">
+          <mxGeometry x="80" y="192" width="240" height="61" as="geometry" />
+        </mxCell>
+        <mxCell id="weight_wake" value="Stable weight change ≥5 g" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=2;strokeColor=#0B7064;endArrow=block;endFill=1;dashed=0;fontFamily=Arial;fontSize=17;fontColor=#0B7064;fontStyle=0;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry" y="16">
+            <mxPoint as="sourcePoint" x="200" y="279" />
+            <mxPoint as="targetPoint" x="563" y="279" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="verify" value="Confirm weight, run FOMO&lt;br&gt;Reconnect to AWS in parallel" vertex="1" parent="1" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;fillColor=#E2F1EB;strokeColor=#AEC0B8;fontFamily=Arial;fontSize=17;fontColor=#173B39;fontStyle=0;align=center;verticalAlign=middle;spacing=9;strokeWidth=1.2;">
+          <mxGeometry x="400" y="296" width="326" height="68" as="geometry" />
+        </mxCell>
+        <mxCell id="save" value="Save inventory in flash" vertex="1" parent="1" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#AEC0B8;fontFamily=Arial;fontSize=16;fontColor=#173B39;fontStyle=0;align=center;verticalAlign=middle;spacing=9;strokeWidth=1.2;">
+          <mxGeometry x="420" y="375" width="286" height="38" as="geometry" />
+        </mxCell>
+        <mxCell id="sync_label" value="Independent uploads" vertex="1" parent="1" style="text;html=1;whiteSpace=wrap;fontFamily=Arial;fontSize=16;fontColor=#4A6661;fontStyle=1;align=left;verticalAlign=middle;fillColor=#F7F9F6;strokeColor=none;spacing=0;">
+          <mxGeometry x="410" y="418" width="229" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="inventory_send" value="Publish inventory revision" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=2;strokeColor=#0B7064;endArrow=block;endFill=1;dashed=0;fontFamily=Arial;fontSize=17;fontColor=#0B7064;fontStyle=0;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry" y="16">
+            <mxPoint as="sourcePoint" x="563" y="457" />
+            <mxPoint as="targetPoint" x="919" y="457" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="inventory_write" value="Store revision" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=2;strokeColor=#0B7064;endArrow=block;endFill=1;dashed=0;fontFamily=Arial;fontSize=17;fontColor=#0B7064;fontStyle=0;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry" y="16">
+            <mxPoint as="sourcePoint" x="919" y="492" />
+            <mxPoint as="targetPoint" x="1275" y="492" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="inventory_stored" value="Stored or already current" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=2;strokeColor=#285C86;endArrow=block;endFill=1;dashed=1;fontFamily=Arial;fontSize=17;fontColor=#285C86;fontStyle=1;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry" y="16">
+            <mxPoint as="sourcePoint" x="1275" y="527" />
+            <mxPoint as="targetPoint" x="919" y="527" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="inventory_ack" value="Inventory ACK · revision" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=2;strokeColor=#0B7064;endArrow=block;endFill=1;dashed=1;fontFamily=Arial;fontSize=17;fontColor=#0B7064;fontStyle=1;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry" y="16">
+            <mxPoint as="sourcePoint" x="919" y="555" />
+            <mxPoint as="targetPoint" x="563" y="555" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="opt_separator" value="" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=1.4;strokeColor=#AEC0B8;endArrow=none;endFill=1;dashed=1;fontFamily=Arial;fontSize=17;fontColor=#AEC0B8;fontStyle=0;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="sourcePoint" x="389" y="588" />
+            <mxPoint as="targetPoint" x="1421" y="588" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="alert_label" value="If a new alert starts" vertex="1" parent="1" style="text;html=1;whiteSpace=wrap;fontFamily=Arial;fontSize=16;fontColor=#285C86;fontStyle=1;align=left;verticalAlign=middle;fillColor=#F7F9F6;strokeColor=none;spacing=0;">
+          <mxGeometry x="409" y="592" width="229" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="photo_send" value="Publish alert JPEG + capture ID" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=2;strokeColor=#285C86;endArrow=block;endFill=1;dashed=0;fontFamily=Arial;fontSize=17;fontColor=#285C86;fontStyle=0;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry" y="16">
+            <mxPoint as="sourcePoint" x="563" y="634" />
+            <mxPoint as="targetPoint" x="919" y="634" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="photo_write" value="Store capture" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=2;strokeColor=#285C86;endArrow=block;endFill=1;dashed=0;fontFamily=Arial;fontSize=17;fontColor=#285C86;fontStyle=0;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry" y="16">
+            <mxPoint as="sourcePoint" x="919" y="671" />
+            <mxPoint as="targetPoint" x="1275" y="671" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="photo_stored" value="Stored or identical retry" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=2;strokeColor=#285C86;endArrow=block;endFill=1;dashed=1;fontFamily=Arial;fontSize=17;fontColor=#285C86;fontStyle=1;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry" y="16">
+            <mxPoint as="sourcePoint" x="1275" y="707" />
+            <mxPoint as="targetPoint" x="919" y="707" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="photo_ack" value="Photo ACK · capture ID" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=2;strokeColor=#285C86;endArrow=block;endFill=1;dashed=1;fontFamily=Arial;fontSize=17;fontColor=#285C86;fontStyle=1;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry" y="16">
+            <mxPoint as="sourcePoint" x="919" y="744" />
+            <mxPoint as="targetPoint" x="563" y="744" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="retry_note" value="Missing ACK? Stay awake and retry.&lt;br&gt;Reuse the capture ID for a photo retry." vertex="1" parent="1" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;fillColor=#FDF2E5;strokeColor=#D9BD9B;fontFamily=Arial;fontSize=17;fontColor=#173B39;fontStyle=0;align=left;verticalAlign=middle;spacing=9;strokeWidth=1.2;">
+          <mxGeometry x="782" y="799" width="620" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="receipt_gate" value="All pending ACKs received" vertex="1" parent="1" style="rounded=1;arcSize=12;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#AEC0B8;fontFamily=Arial;fontSize=16;fontColor=#173B39;fontStyle=1;align=center;verticalAlign=middle;spacing=9;strokeWidth=1.2;">
+          <mxGeometry x="412" y="790" width="302" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="sleep" value="Wi-Fi off · return to sleep" edge="1" parent="1" style="noEdgeStyle=1;html=1;rounded=0;strokeWidth=2;strokeColor=#0B7064;endArrow=block;endFill=1;dashed=0;fontFamily=Arial;fontSize=17;fontColor=#0B7064;fontStyle=0;labelBackgroundColor=#F7F9F6;">
+          <mxGeometry relative="1" as="geometry" y="16">
+            <mxPoint as="sourcePoint" x="563" y="850" />
+            <mxPoint as="targetPoint" x="200" y="850" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

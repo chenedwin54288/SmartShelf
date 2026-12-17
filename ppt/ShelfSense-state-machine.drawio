@@ -1,0 +1,170 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" type="device" compressed="false">
+  <diagram id="running_mode" name="Running mode state machine">
+    <mxGraphModel dx="1500" dy="930" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1500" pageHeight="930" background="#F7F9F6">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Running mode state machine" style="text;html=1;whiteSpace=wrap;verticalAlign=middle;align=left;fontFamily=Arial;fontSize=44;fontColor=#173B39;fontStyle=1;spacing=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="74" y="40" width="1400" height="62" as="geometry" />
+        </mxCell>
+        <mxCell id="unassigned" value="&lt;div style=&quot;font-size:24px;font-weight:bold;margin-bottom:9px&quot;&gt;Unassigned&lt;/div&gt;&lt;div style=&quot;font-size:18px;line-height:1.33&quot;&gt;Tare empty scale (t)&lt;br&gt;Calibrate with c &amp;lt;grams&amp;gt;&lt;/div&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#173B39;fillColor=#FFFFFF;strokeColor=#BFCFC8;strokeWidth=1.5;spacingLeft=17;spacingRight=16;spacingTop=7;spacingBottom=7;" vertex="1" parent="1">
+          <mxGeometry x="76" y="170" width="246" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="registering" value="&lt;div style=&quot;font-size:24px;font-weight:bold;margin-bottom:9px&quot;&gt;Registering&lt;/div&gt;&lt;div style=&quot;font-size:18px;line-height:1.33&quot;&gt;1 detection + ≥20 g&lt;br&gt;Save label + unit mass&lt;/div&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#173B39;fillColor=#FFFFFF;strokeColor=#BFCFC8;strokeWidth=1.5;spacingLeft=17;spacingRight=16;spacingTop=7;spacingBottom=7;" vertex="1" parent="1">
+          <mxGeometry x="421" y="170" width="248" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="monitoring" value="&lt;div style=&quot;font-size:24px;font-weight:bold;margin-bottom:9px&quot;&gt;Monitoring&lt;/div&gt;&lt;div style=&quot;font-size:18px;line-height:1.33&quot;&gt;ULP watches weight&lt;br&gt;while the CPU sleeps&lt;/div&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#173B39;fillColor=#E2F1EB;strokeColor=#BFCFC8;strokeWidth=1.5;spacingLeft=17;spacingRight=16;spacingTop=7;spacingBottom=7;" vertex="1" parent="1">
+          <mxGeometry x="779" y="170" width="246" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="verify" value="&lt;div style=&quot;font-size:24px;font-weight:bold;margin-bottom:9px&quot;&gt;Verify&lt;/div&gt;&lt;div style=&quot;font-size:18px;line-height:1.33&quot;&gt;FOMO labels + count&lt;br&gt;Check stable weight&lt;/div&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#173B39;fillColor=#E2F1EB;strokeColor=#BFCFC8;strokeWidth=1.5;spacingLeft=17;spacingRight=16;spacingTop=7;spacingBottom=7;" vertex="1" parent="1">
+          <mxGeometry x="1191" y="170" width="246" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="register_pressed" edge="1" parent="1" source="unassigned" target="registering" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#0B7064;strokeWidth=2.2;endArrow=block;endFill=1;dashed=0;exitX=1.0000;exitY=0.5000;exitPerimeter=0;entryX=0.0000;entryY=0.5000;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="322" y="225" as="sourcePoint" />
+            <mxPoint x="421" y="225" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="registered" edge="1" parent="1" source="registering" target="monitoring" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#0B7064;strokeWidth=2.2;endArrow=block;endFill=1;dashed=0;exitX=1.0000;exitY=0.5000;exitPerimeter=0;entryX=0.0000;entryY=0.5000;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="669" y="225" as="sourcePoint" />
+            <mxPoint x="779" y="225" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="trigger" edge="1" parent="1" source="monitoring" target="verify" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#0B7064;strokeWidth=2.2;endArrow=block;endFill=1;dashed=0;exitX=1.0000;exitY=0.5000;exitPerimeter=0;entryX=0.0000;entryY=0.5000;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1025" y="225" as="sourcePoint" />
+            <mxPoint x="1191" y="225" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="register_failed" edge="1" parent="1" source="registering" target="unassigned" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#657C76;strokeWidth=2.2;endArrow=block;endFill=1;dashed=0;exitX=0.5000;exitY=1.0000;exitPerimeter=0;entryX=0.5000;entryY=1.0000;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="545" y="280" as="sourcePoint" />
+            <mxPoint x="199" y="280" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="545" y="324" />
+              <mxPoint x="199" y="324" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="register_button" value="Register" style="text;html=1;whiteSpace=wrap;verticalAlign=middle;align=center;fontFamily=Arial;fontSize=16;fontColor=#496561;fontStyle=1;spacing=0;strokeColor=none;fillColor=#F7F9F6;" vertex="1" parent="1">
+          <mxGeometry x="327" y="194" width="89" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="registered_label" value="Valid item" style="text;html=1;whiteSpace=wrap;verticalAlign=middle;align=center;fontFamily=Arial;fontSize=16;fontColor=#496561;fontStyle=1;spacing=0;strokeColor=none;fillColor=#F7F9F6;" vertex="1" parent="1">
+          <mxGeometry x="675" y="194" width="99" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="trigger_label" value="≥5 g change&lt;br&gt;or cold boot" style="text;html=1;whiteSpace=wrap;verticalAlign=middle;align=center;fontFamily=Arial;fontSize=16;fontColor=#496561;fontStyle=1;spacing=0;strokeColor=none;fillColor=#F7F9F6;" vertex="1" parent="1">
+          <mxGeometry x="1031" y="175" width="156" height="43" as="geometry" />
+        </mxCell>
+        <mxCell id="failed_label" value="Failed or timed out" style="text;html=1;whiteSpace=wrap;verticalAlign=middle;align=center;fontFamily=Arial;fontSize=16;fontColor=#657C76;fontStyle=1;spacing=0;strokeColor=none;fillColor=#F7F9F6;" vertex="1" parent="1">
+          <mxGeometry x="279" y="330" width="186" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="confirmed" value="&lt;div style=&quot;font-size:24px;font-weight:bold;margin-bottom:9px&quot;&gt;Confirm stock&lt;/div&gt;&lt;div style=&quot;font-size:18px;line-height:1.33&quot;&gt;Save count, clear alert&lt;br&gt;Low stock at ≤1 unit&lt;/div&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#173B39;fillColor=#E2F1EB;strokeColor=#A9CEC1;strokeWidth=1.5;spacingLeft=17;spacingRight=16;spacingTop=7;spacingBottom=7;" vertex="1" parent="1">
+          <mxGeometry x="76" y="505" width="246" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="misplaced" value="&lt;div style=&quot;font-size:24px;font-weight:bold;margin-bottom:9px&quot;&gt;Misplaced&lt;/div&gt;&lt;div style=&quot;font-size:18px;line-height:1.33&quot;&gt;Keep last count&lt;/div&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#914339;fillColor=#F7E8E1;strokeColor=#DCBAAE;strokeWidth=1.5;spacingLeft=17;spacingRight=16;spacingTop=7;spacingBottom=7;" vertex="1" parent="1">
+          <mxGeometry x="430" y="505" width="246" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="retry" value="&lt;div style=&quot;font-size:24px;font-weight:bold;margin-bottom:9px&quot;&gt;Retry once&lt;/div&gt;&lt;div style=&quot;font-size:18px;line-height:1.33&quot;&gt;Wait at least 1 s&lt;/div&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#8A4D1B;fillColor=#FCF0DF;strokeColor=#E3C59C;strokeWidth=1.5;spacingLeft=17;spacingRight=16;spacingTop=7;spacingBottom=7;" vertex="1" parent="1">
+          <mxGeometry x="782" y="505" width="244" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="review" value="&lt;div style=&quot;font-size:24px;font-weight:bold;margin-bottom:9px&quot;&gt;Review Required&lt;/div&gt;&lt;div style=&quot;font-size:18px;line-height:1.33&quot;&gt;Keep last count&lt;/div&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#8A4D1B;fillColor=#FCF0DF;strokeColor=#E3C59C;strokeWidth=1.5;spacingLeft=17;spacingRight=16;spacingTop=7;spacingBottom=7;" vertex="1" parent="1">
+          <mxGeometry x="1135" y="505" width="302" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="decision" edge="1" parent="1" source="verify" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#0B7064;strokeWidth=2.2;endArrow=none;endFill=1;dashed=0;exitX=0.5000;exitY=1.0000;exitPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1314" y="280" as="sourcePoint" />
+            <mxPoint x="199" y="413" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="1314" y="413" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="confirm" edge="1" parent="1" target="confirmed" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#0B7064;strokeWidth=2.2;endArrow=block;endFill=1;dashed=0;entryX=0.5000;entryY=0.0000;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="199" y="413" as="sourcePoint" />
+            <mxPoint x="199" y="505" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="detect_wrong" edge="1" parent="1" target="misplaced" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#914339;strokeWidth=2.2;endArrow=block;endFill=1;dashed=0;entryX=0.5000;entryY=0.0000;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="553" y="413" as="sourcePoint" />
+            <mxPoint x="553" y="505" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="unclear_first" edge="1" parent="1" target="retry" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#8A4D1B;strokeWidth=2.2;endArrow=block;endFill=1;dashed=0;entryX=0.5000;entryY=0.0000;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="904" y="413" as="sourcePoint" />
+            <mxPoint x="904" y="505" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="unclear_again" edge="1" parent="1" target="review" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#8A4D1B;strokeWidth=2.2;endArrow=block;endFill=1;dashed=0;entryX=0.5000;entryY=0.0000;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1286" y="413" as="sourcePoint" />
+            <mxPoint x="1286" y="505" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="take_retry" edge="1" parent="1" source="retry" target="verify" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#8A4D1B;strokeWidth=2.2;endArrow=block;endFill=1;dashed=1;jumpStyle=arc;jumpSize=8;exitX=1.0000;exitY=0.3947;exitPerimeter=0;entryX=0.2195;entryY=1.0000;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1026" y="550" as="sourcePoint" />
+            <mxPoint x="1245" y="280" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="1095" y="550" />
+              <mxPoint x="1095" y="386" />
+              <mxPoint x="1245" y="386" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="confirm_label" value="Labels and weight agree" style="text;html=1;whiteSpace=wrap;verticalAlign=middle;align=center;fontFamily=Arial;fontSize=16;fontColor=#496561;fontStyle=1;spacing=0;strokeColor=none;fillColor=#F7F9F6;" vertex="1" parent="1">
+          <mxGeometry x="85" y="447" width="228" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="wrong_label" value="Wrong known label" style="text;html=1;whiteSpace=wrap;verticalAlign=middle;align=center;fontFamily=Arial;fontSize=16;fontColor=#914339;fontStyle=1;spacing=0;strokeColor=none;fillColor=#F7F9F6;" vertex="1" parent="1">
+          <mxGeometry x="451" y="447" width="204" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="retry_label" value="Unclear or weight mismatch" style="text;html=1;whiteSpace=wrap;verticalAlign=middle;align=center;fontFamily=Arial;fontSize=16;fontColor=#8A4D1B;fontStyle=1;spacing=0;strokeColor=none;fillColor=#F7F9F6;" vertex="1" parent="1">
+          <mxGeometry x="777" y="447" width="254" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="review_label" value="Still unclear or mismatched" style="text;html=1;whiteSpace=wrap;verticalAlign=middle;align=center;fontFamily=Arial;fontSize=16;fontColor=#8A4D1B;fontStyle=1;spacing=0;strokeColor=none;fillColor=#F7F9F6;" vertex="1" parent="1">
+          <mxGeometry x="1169" y="447" width="234" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="confirmed_done" edge="1" parent="1" source="confirmed" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#657C76;strokeWidth=2.2;endArrow=none;endFill=1;dashed=0;exitX=0.5000;exitY=1.0000;exitPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="199" y="619" as="sourcePoint" />
+            <mxPoint x="199" y="692" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="misplaced_done" edge="1" parent="1" source="misplaced" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#657C76;strokeWidth=2.2;endArrow=none;endFill=1;dashed=0;exitX=0.5000;exitY=1.0000;exitPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="553" y="619" as="sourcePoint" />
+            <mxPoint x="553" y="692" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="resume" edge="1" parent="1" source="review" target="monitoring" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;strokeColor=#657C76;strokeWidth=2.2;endArrow=block;endFill=1;dashed=0;exitX=0.5000;exitY=1.0000;exitPerimeter=0;entryX=0.5000;entryY=1.0000;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1286" y="619" as="sourcePoint" />
+            <mxPoint x="902" y="280" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="1286" y="692" />
+              <mxPoint x="45" y="692" />
+              <mxPoint x="45" y="369" />
+              <mxPoint x="902" y="369" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="resume_label" value="Resume monitoring" style="text;html=1;whiteSpace=wrap;verticalAlign=middle;align=center;fontFamily=Arial;fontSize=16;fontColor=#657C76;fontStyle=1;spacing=0;strokeColor=none;fillColor=#F7F9F6;" vertex="1" parent="1">
+          <mxGeometry x="553" y="660" width="265" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="reset" value="Reset → Unassigned" style="text;html=1;whiteSpace=wrap;verticalAlign=middle;align=left;fontFamily=Arial;fontSize=19;fontColor=#496561;fontStyle=1;spacing=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="76" y="875" width="428" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="mass_rule" value="&lt;div style=&quot;font-size:24px;font-weight:bold;margin-bottom:9px&quot;&gt;Weight check&lt;/div&gt;&lt;div style=&quot;font-size:18px;line-height:1.33&quot;&gt;Expected weight = detected count × registered unit weight&lt;br&gt;Accept if the gap is within the larger of 5 g or 15% of expected weight&lt;/div&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#173B39;fillColor=#FFFFFF;strokeColor=#BFCFC8;strokeWidth=1.5;spacingLeft=17;spacingRight=16;spacingTop=7;spacingBottom=7;" vertex="1" parent="1">
+          <mxGeometry x="76" y="738" width="824" height="118" as="geometry" />
+        </mxCell>
+        <mxCell id="mass_example" value="&lt;div style=&quot;font-size:24px;font-weight:bold;margin-bottom:9px&quot;&gt;Example&lt;/div&gt;&lt;div style=&quot;font-size:18px;line-height:1.33&quot;&gt;2 items × 200 g = 400 g expected&lt;br&gt;Accepted range is 340–460 g&lt;/div&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#173B39;fillColor=#E2F1EB;strokeColor=#BFCFC8;strokeWidth=1.5;spacingLeft=17;spacingRight=16;spacingTop=7;spacingBottom=7;" vertex="1" parent="1">
+          <mxGeometry x="923" y="738" width="514" height="118" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
